@@ -2358,7 +2358,7 @@ function get_screening_parameter(V, Ei, fe, Te, mu) result(kappa)
    else ! equilibirum distribution, use analytical derivative
       ! construct derivative of the distribution:
       do i = 1, Nsiz
-         diff_fe(i) = 2.0d0 * Diff_Fermi_E(Te, mu, Ei(i))     ! below
+         diff_fe(i) = Diff_Fermi_E(Te, mu, Ei(i))     ! below
       enddo ! i
       count_non_zero = Nsiz    ! mark this branch
    endif
