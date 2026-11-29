@@ -2575,7 +2575,7 @@ subroutine Python_plot_screening(numpar, file_heat_conductivity, t0, t_last, scr
 
    call Create_python_plot(FN, file_heat_conductivity, col_nums, col_labels, &
       'Time (fs)', 'Screening parameter (1/A)', 'Electron screening parameter', &
-      "best", 'OUTPUT_screening_parameter', trim(adjustl(numpar%fig_extention)), &
+      "best", 'OUTPUT_electron_screening_parameter', trim(adjustl(numpar%fig_extention)), &
       x_min=t0, x_max=t_last, y_min=0.0d0, l_style=linestyle)     ! below
 
    close(FN)
@@ -4232,17 +4232,17 @@ subroutine Create_Python_animation(FN, Data_file, col_nums, col_labels, &
       if (i == 1) then ! first line
          if (first_in_front) then ! enforce the first line to be in front of others:
             write(FN,'(a)') 'line'//trim(adjustl(i_ch))// &
-               ', = ax.plot([], [], lw=2, color="black", linestyle=linestyles[0], marker=markers[0], label="'// &
+               ', = ax.plot([], [], lw=2, color="black", linestyle=linestyles[0], marker=markers[0], label=r"'// &
                trim(adjustl(t_max_txt))//' fs '//trim(adjustl(col_labels(i)))//'", zorder=10)'
          else ! first line last:
             write(FN,'(a)') 'line'//trim(adjustl(i_ch))// &
-               ', = ax.plot([], [], lw=2, color="black", linestyle=linestyles[0], marker=markers[0], label="'// &
+               ', = ax.plot([], [], lw=2, color="black", linestyle=linestyles[0], marker=markers[0], label=r"'// &
                trim(adjustl(t_max_txt))//' fs '//trim(adjustl(col_labels(i)))//'")'
          endif
       else ! the rest
          write(FN,'(a)') 'line'//trim(adjustl(i_ch))// &
          ', = ax.plot([], [], lw=1.5, linestyle=linestyles['//trim(adjustl(i_ch1))// &
-         '], marker=markers['//trim(adjustl(i_ch1))//'],  label="    '// &
+         '], marker=markers['//trim(adjustl(i_ch1))//'],  label=r"    '// &
          trim(adjustl(col_labels(i)))//'")'
       endif
    enddo

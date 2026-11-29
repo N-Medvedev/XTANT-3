@@ -7890,9 +7890,7 @@ subroutine interpret_user_data_INPUT(FN, File_name, count_lines, string_in, Scel
       read(string_in,*,IOSTAT=Reason) string, r_var(1), r_var(2), r_var(3)
       numpar%screening_length%do_screening_Te = .true.   ! printout electron screening length on Te grid
 
-
-      print*, 'print_screening:', numpar%screening_length%do_screening, numpar%screening_length%do_screening_Te, r_var(1), r_var(2), r_var(3)
-
+      !print*, 'print_screening:', numpar%screening_length%do_screening, numpar%screening_length%do_screening_Te, r_var(1), r_var(2), r_var(3)
 
       if (Reason /= 0) then   ! use default values
          numpar%screening_length%do_screening_Te = .false.   ! don't printout electron screening length on Te grid
