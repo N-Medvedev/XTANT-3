@@ -53,6 +53,7 @@ public :: m_Gnuplot_all, Plot_electron_MFP_gunplot, Plot_photon_MFP_gunplot, cre
 
 subroutine create_gnuplot_scripts(Scell,matter,numpar,laser, file_path, file_temperatures, file_pressure, file_energies, &
 file_supercell, file_electron_properties, file_heat_capacity, file_heat_capacity_dyn, &
+file_electron_screening, file_electron_screening_Te, &
 file_numbers, file_orb, file_deep_holes, file_optics, file_Ei, file_PCF, file_NN, file_element_NN, file_electron_entropy, file_Te, file_mu, &
 file_atomic_entropy, file_atomic_temperatures, file_atomic_temperatures_part, file_force_velocity, &
 file_sect_displ, &
@@ -70,6 +71,8 @@ file_testmode, file_coupling, file_high_e, file_fragments)
    character(*), intent(in) :: file_electron_properties	! electron properties
    character(*), intent(in) :: file_heat_capacity  ! electronic heat capacity
    character(*), intent(in) :: file_heat_capacity_dyn  ! electronic heat conductivity dynamical
+   character(*), intent(in) :: file_electron_screening      ! electron screening parameter
+   character(*), intent(in) :: file_electron_screening_Te   ! electron screening parameter vs Te
    character(*), intent(in) :: file_numbers	! total numbers of electrons and holes
    character(*), intent(in) :: file_orb   ! orbital-resolved electron parameters
    character(*), intent(in) :: file_deep_holes	! deep-shell holes

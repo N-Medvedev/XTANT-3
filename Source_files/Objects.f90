@@ -689,6 +689,19 @@ end type Fragment_data
 
 
 !==============================================
+type screening_data
+   real(8) :: k_screening       ! [1/A] screening parameter for given state
+   real(8) :: k_screening_eq    ! [1/A] equivalent equilibrium screening parameter
+   real(8), dimension(:), allocatable :: Te_grid          ! [K] Te grid for screening parameter
+   real(8), dimension(:), allocatable :: k_screening_Te   ! [1/A] screening parameter vs equivalent Te on grid
+
+   contains
+      procedure :: free => free_screening_parameter
+end type screening_data
+
+
+
+!==============================================
 ! Supercell as object:
 type Super_cell
    ! Sub-cells for linear scaling TB, if ever implemented...:
@@ -785,6 +798,9 @@ type Super_cell
    real(8), dimension(:), allocatable :: kappa_Ce_grid  ! Ce vs Te (in electron heat conductivity) [J/(m^3 K)]
    real(8), dimension(:), allocatable :: kappa_e_part   ! band-resolved electron heat conductivity [W/(m K)]
    real(8), dimension(:,:), allocatable :: Mij ! matrix element for electron-ion coupling or dynamic kappa
+   ! Electron screening lengths:
+   type(screening_data) :: e_screening  ! screening lengths in various definitions
+
    ! Atoms:
    type(Atom), dimension(:), allocatable :: MDAtoms ! all atoms in MD
    type(Energies) :: nrg		! [eV] energies in the super-cell
@@ -1027,20 +1043,31 @@ type Freeze_atoms
       procedure :: reinit   ! to force reallocation of the At_int array with the default values (.false.), see below
       procedure :: freeze_atom      ! to freeze particular atom, see below
       procedure :: defreeze_atom    ! to defreeze particular atom, see below
-      procedure :: free     ! to manually deallocate the At_int array, see below
+      procedure :: free => free_Freeze_atoms     ! to manually deallocate the At_int array, see below
       final ::     destroy  ! to automatically deallocate the At_int array, see below
 end type Freeze_atoms
 
 
 type Split_cohesive
-   logical :: do_split = .false. ! by default, don't do split-target cohesive analysis
-   real(8) :: x_split = -1.0d20  ! [A] coordinate of splitting
-   real(8) :: y_split = -1.0d20  ! [A] coordinate of splitting
-   real(8) :: z_split = -1.0d20  ! [A] coordinate of splitting
-   real(8) :: sx_split = -1.0d0  ! [supercell] relative coordinate of splitting
-   real(8) :: sy_split = -1.0d0  ! [supercell] relative coordinate of splitting
-   real(8) :: sz_split = -1.0d0  ! [supercell] relative coordinate of splitting
+   logical :: do_split  = .false. ! by default, don't do split-target cohesive analysis
+   real(8) :: x_split   = -1.0d20  ! [A] coordinate of splitting
+   real(8) :: y_split   = -1.0d20  ! [A] coordinate of splitting
+   real(8) :: z_split   = -1.0d20  ! [A] coordinate of splitting
+   real(8) :: sx_split  = -1.0d0  ! [supercell] relative coordinate of splitting
+   real(8) :: sy_split  = -1.0d0  ! [supercell] relative coordinate of splitting
+   real(8) :: sz_split  = -1.0d0  ! [supercell] relative coordinate of splitting
 end type Split_cohesive
+
+
+type screening_type
+   logical :: do_screening      = .false. ! by default, don't calcualte screening parameter
+   logical :: do_screening_Te   = .false. ! by default, don't calcualte screening parameter vs Te
+   integer :: FN_screening, FN_screening_Te ! file numbers for screening and screening_vs_Te
+   ! Grid parameters:
+   real(8) :: Te_min    = 300.0d0   ! [K]
+   real(8) :: Te_max    = 30000.0d0 ! [K]
+   real(8) :: dTe       = 100.0d0   ! [K]
+end type screening_type
 
 
 type Numerics_param
@@ -1184,6 +1211,8 @@ type Numerics_param
    real(8) :: kappa_Te_min, kappa_Te_max, kappa_dTe
    integer :: kappa_model
    character(200) :: input_CDF_file
+   ! Screening length:
+   type(screening_type) :: screening_length
    ! BOP parameters creation:
    logical :: create_BOP_repulse
    character(200) :: BOP_Folder_name, Filename_communication
@@ -1265,6 +1294,19 @@ end type
  contains
 
 
+!-----------------------
+! Allocation of screening_parameter as internal type procedures:
+subroutine free_screening_parameter(this)
+   class(screening_data), intent(inout) :: this
+
+   if (allocated(this%Te_grid)) deallocate(this%Te_grid)
+   if (allocated(this%k_screening_Te)) deallocate(this%k_screening_Te)
+   !if (allocated(this%k_screening_eq_Te)) deallocate(this%k_screening_eq_Te)
+end subroutine free_screening_parameter
+
+
+
+!-----------------------
 ! Allocation of the freeze-masks as internal type procedure:
 subroutine init(this, n)
     class(Freeze_atoms), intent(inout) :: this
@@ -1305,14 +1347,14 @@ subroutine defreeze_atom(this, n)  ! to defreeze particular atom
     endif
 end subroutine defreeze_atom
 ! Manual deallocation:
-subroutine free(this)
+subroutine free_Freeze_atoms(this)
     class(Freeze_atoms), intent(inout) :: this
 
     this%anything_to_do = .false.
     if (allocated(this%At_ind)) then
         deallocate(this%At_ind)
     endif
-end subroutine free
+end subroutine free_Freeze_atoms
 ! For automatic deallocation:
 subroutine destroy(this)
     type(Freeze_atoms), intent(inout) :: this
@@ -1322,8 +1364,7 @@ subroutine destroy(this)
         deallocate(this%At_ind)
     endif
 end subroutine destroy
-
-
+!-----------------------
 
 
 ! How to write the log about an error:

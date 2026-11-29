@@ -57,7 +57,7 @@ use MPI_subroutines, only : MPI_barrier_wrapper, broadcast_variable
 implicit none
 PRIVATE
 
-character(30), parameter :: m_XTANT_version = 'XTANT-3 (version 19.11.2026)'
+character(30), parameter :: m_XTANT_version = 'XTANT-3 (version 29.11.2026)'
 character(30), parameter :: m_Error_log_file = 'OUTPUT_Error_log.txt'
 
 !-------------------
@@ -87,6 +87,10 @@ character(50), parameter :: m_deep_shell_holes        = 'OUTPUT_deep_shell_holes
 character(50), parameter :: m_supercell               = 'OUTPUT_supercell.dat'
 character(50), parameter :: m_electron_heat_conductivity    = 'OUTPUT_electron_heat_conductivity.dat'
 character(50), parameter :: m_electron_heat_conductivity_dyn      = 'OUTPUT_electron_heat_conductivity_dyn.dat'
+
+character(50), parameter :: m_electron_screening      = 'OUTPUT_electron_screening_length.dat'
+character(50), parameter :: m_electron_screening_Te   = 'OUTPUT_electron_screening_length_vs_Te.dat'
+
 character(50), parameter :: m_diffraction_powder      = 'OUTPUT_diffraction_powder.dat'
 character(50), parameter :: m_testmode_data           = 'OUTPUT_testmode_data.dat'
 character(50), parameter :: m_coupling                = 'OUTPUT_coupling.dat'
@@ -1376,7 +1380,7 @@ subroutine write_electron_properties(FN, time, Scell, NSC, Ei, matter, numpar, F
          kappa = kappa_e_inv + kappa_ph_inv
          if (kappa > 1.0d-8) kappa = 1.0d0/kappa
 
-         write(FN_kappa, '(es25.16, es25.16, es25.16, es25.16, es25.16, es25.16)') Scell(NSC)%kappa_Te_grid(i), &
+         write(FN_kappa, '(6es25.16)') Scell(NSC)%kappa_Te_grid(i), &
             kappa, & ! total conductivity
             Scell(NSC)%kappa_e_vs_Te(i), Scell(NSC)%kappa_ee_vs_Te(i), & ! electron-phonon, electron-electron contributions
             Scell(NSC)%kappa_mu_grid(i), Scell(NSC)%kappa_Ce_grid(i) ! chem.potential, electron heat capacity
@@ -1391,21 +1395,41 @@ subroutine write_electron_properties(FN, time, Scell, NSC, Ei, matter, numpar, F
    endif
    ! The dynamic version of kappa:
    if (numpar%do_kappa_dyn) then
-      write(FN_kappa_dyn, '(es25.16, es25.16, es25.16, es25.16)') time, Scell(NSC)%kappa_e, & ! total conductivity
+      write(FN_kappa_dyn, '(4es25.16)') time, Scell(NSC)%kappa_e, & ! total conductivity
             Scell(NSC)%kappa_e_vs_Te(1), Scell(NSC)%kappa_ee_vs_Te(1) ! electron-phonon, electron-electron contributions
+   endif
+
+
+   ! Electron screening length:
+   if (numpar%screening_length%do_screening) then
+      write(numpar%screening_length%FN_screening, '(3es25.16)') time, &
+            Scell(NSC)%e_screening%k_screening, &         ! electron screening length [1/A]
+            Scell(NSC)%e_screening%k_screening_eq         ! equivalent equilibrium electron screening length [1/A]
+   endif
+
+   ! Electron screening length on Te grid:
+   if (numpar%screening_length%do_screening_Te) then
+      write(numpar%screening_length%FN_screening_Te, '(a, es25.16)')  '# ', time
+      do i = 1, size(Scell(NSC)%e_screening%Te_grid)  ! electron temperature dependence
+         write(numpar%screening_length%FN_screening_Te, '(2es25.16)') &
+            Scell(NSC)%e_screening%Te_grid(i), &      ! [K] Te grid for screening parameter
+            Scell(NSC)%e_screening%k_screening_Te(i)  ! electron screening length [1/A]
+      enddo ! i
+      write(numpar%screening_length%FN_screening_Te, '(a)') ''
+      write(numpar%screening_length%FN_screening_Te, '(a)') ''
    endif
 
 
    if (numpar%do_partial_thermal) then
       ! Write electron entropy:
-      write(FN_Se, '(es25.16, es25.16, es25.16, es25.16, es25.16, es25.16, es25.16)') time, Scell(NSC)%Se, Scell(NSC)%Se_eq, &
+      write(FN_Se, '(7es25.16)') time, Scell(NSC)%Se, Scell(NSC)%Se_eq, &
                Scell(NSC)%Se_VB, Scell(NSC)%Se_eq_VB, Scell(NSC)%Se_CB, Scell(NSC)%Se_eq_CB
       ! Write electron temperatures and chemical potentials:
-      write(FN_Te, '(es25.16, es25.16, es25.16, es25.16)') time, Scell(NSC)%Te, Scell(NSC)%Te_VB, Scell(NSC)%Te_CB
-      write(FN_mu, '(es25.16, es25.16, es25.16, es25.16)') time, Scell(NSC)%mu, Scell(NSC)%mu_VB, Scell(NSC)%mu_CB
+      write(FN_Te, '(4es25.16)') time, Scell(NSC)%Te, Scell(NSC)%Te_VB, Scell(NSC)%Te_CB
+      write(FN_mu, '(4es25.16)') time, Scell(NSC)%mu, Scell(NSC)%mu_VB, Scell(NSC)%mu_CB
    else
       ! Write electron entropy:
-      write(FN_Se, '(es25.16, es25.16, es25.16)') time, Scell(NSC)%Se, Scell(NSC)%Se_eq
+      write(FN_Se, '(3es25.16)') time, Scell(NSC)%Se, Scell(NSC)%Se_eq
 !       ! Write electron temperatures and chemical potentials:
 !       write(FN_Te, '(es25.16, es25.16)') time, Scell(NSC)%Te
 !       write(FN_mu, '(es25.16, es25.16)') time, Scell(NSC)%mu
@@ -1875,8 +1899,14 @@ subroutine write_sectional_displacements(FN_displacements, time, Scell, matter) 
    integer :: Nsiz, i, j, N_at
 
    ! Atomic masks for sectional displacements:
-   Nsiz = size(Scell%Displ)   ! how many masks
+   if (allocated(Scell%Displ)) then
+      Nsiz = size(Scell%Displ)   ! how many masks
+   else
+      Nsiz = 0
+   endif
+
    do i = 1, Nsiz    ! for all masks
+      !print*, 'write_sectional_displacements:', i, FN_displacements(i)
       write(FN_displacements(i), '(es25.16,$)') time, Scell%Displ(i)%mean_disp, Scell%Displ(i)%mean_disp_r(:)
       ! Now for kinds of atoms:
       N_at = matter%N_KAO    ! number of kinds of atoms
@@ -2278,6 +2308,10 @@ subroutine close_output_files(Scell, numpar)
    close(numpar%FN_deep_holes)
    if (numpar%do_kappa) close(numpar%FN_kappa)
    if (numpar%do_kappa_dyn) close(numpar%FN_kappa_dyn)
+
+   if (numpar%screening_length%do_screening) close(numpar%screening_length%FN_screening)
+   if (numpar%screening_length%do_screening_Te) close(numpar%screening_length%FN_screening_Te)
+
    if (numpar%save_raw) close(numpar%FN_atoms_S)
    if (numpar%do_drude) close(numpar%FN_optics)
    if (numpar%save_XYZ) close(numpar%FN_atoms_R)
@@ -2382,6 +2416,8 @@ subroutine create_output_files(Scell, matter, laser, numpar)
    character(100) :: file_electron_properties	! electron properties
    character(200) :: file_electron_heat_capacity	! band-resolved electron heat capacity
    character(200) :: file_electron_heat_conductivity  ! electron heat conductivity
+   character(200) :: file_electron_screening          ! electron screening
+   character(200) :: file_electron_screening_Te       ! electron screening on Te grid
    character(100) :: file_electron_entropy	! electron entropy
    character(100) :: file_electron_temperatures ! electron temperatures (for band-resolved calculations)
    character(100) :: file_electron_chempot ! electron chemical potentials (for band-resolved calculations)
@@ -2447,6 +2483,8 @@ subroutine create_output_files(Scell, matter, laser, numpar)
          open(NEWUNIT=FN, FILE = trim(adjustl(file_sect_displ(i))))
          numpar%FN_displacements(i) = FN
 
+         !print*, 'FN_displacements=', i, numpar%FN_displacements(i), size(numpar%FN_displacements), Nsiz
+
          N_at = matter%N_KAO    ! number of kinds of atoms
          chtemp = ''  ! to start with
          do j = 1, N_at
@@ -2460,6 +2498,7 @@ subroutine create_output_files(Scell, matter, laser, numpar)
             call create_file_header(numpar%FN_displacements(i), '#[fs]   [A](:)')
          endif
       enddo
+      !pause 'pause FN_displacements'
    endif
 
 
@@ -2694,6 +2733,23 @@ subroutine create_output_files(Scell, matter, laser, numpar)
       call create_file_header(numpar%FN_kappa_dyn, '#[fs]  [W/(K*m)]   [W/(K*m)]   [W/(K*m)]')
    endif
 
+   if (numpar%screening_length%do_screening) then
+      file_electron_screening = trim(adjustl(file_path))//trim(adjustl(m_electron_screening))
+      open(NEWUNIT=FN, FILE = trim(adjustl(file_electron_screening)))
+      numpar%screening_length%FN_screening = FN
+      call create_file_header(numpar%screening_length%FN_screening, '#time   screening   screening_eq')
+      call create_file_header(numpar%screening_length%FN_screening, '#[fs]  [1/A]   [1/A]')
+   endif
+
+   if (numpar%screening_length%do_screening_Te) then
+      file_electron_screening_Te = trim(adjustl(file_path))//trim(adjustl(m_electron_screening_Te))
+      open(NEWUNIT=FN, FILE = trim(adjustl(file_electron_screening_Te)))
+      numpar%screening_length%FN_screening_Te = FN
+      call create_file_header(numpar%screening_length%FN_screening_Te, '#Te   screening_eq')
+      call create_file_header(numpar%screening_length%FN_screening_Te, '#[K]   [1/A]')
+   endif
+
+
    file_energies = trim(adjustl(file_path))//trim(adjustl(m_energies))
    open(NEWUNIT=FN, FILE = trim(adjustl(file_energies)))
    numpar%FN_energies = FN
@@ -2901,6 +2957,8 @@ subroutine create_output_files(Scell, matter, laser, numpar)
             trim(adjustl(m_electron_properties)), &
             trim(adjustl(m_electron_heat_conductivity)), &
             trim(adjustl(m_electron_heat_conductivity_dyn)), &
+            trim(adjustl(m_electron_screening)), &
+            trim(adjustl(m_electron_screening_Te)), &
             trim(adjustl(m_electron_hole_numbers)), &
             trim(adjustl(m_orbital_resolved_data)), &
             trim(adjustl(m_deep_shell_holes)), &
@@ -2935,6 +2993,8 @@ subroutine create_output_files(Scell, matter, laser, numpar)
             trim(adjustl(m_electron_properties)), &
             trim(adjustl(m_electron_heat_conductivity)), &
             trim(adjustl(m_electron_heat_conductivity_dyn)), &
+            trim(adjustl(m_electron_screening)), &
+            trim(adjustl(m_electron_screening_Te)), &
             trim(adjustl(m_electron_hole_numbers)), &
             trim(adjustl(m_orbital_resolved_data)), &
             trim(adjustl(m_deep_shell_holes)), &
@@ -4623,16 +4683,24 @@ subroutine Print_title(print_to, Scell, matter, laser, numpar, label_ind)
                trim(adjustl(text1)),'x',trim(adjustl(text2)),'x',trim(adjustl(text3))
       endif
       optional_output = .true.   ! there is at least some optional output
-   !else
-   !   write(print_to,'(a)') ' No calculation of electronic heat conductivity'
    endif
 
    if (numpar%do_kappa_dyn) then
       write(print_to,'(a)') ' Electronic heat conductivity (dynamical)'
       optional_output = .true.   ! there is at least some optional output
-   !else
-   !   write(print_to,'(a)') ' No calculation of electronic heat conductivity (внтфьшсфд)'
    endif
+
+
+   if (numpar%screening_length%do_screening) then
+      if (numpar%screening_length%do_screening_Te) then
+         write(text1, '(a)') 'vs Te'
+      else
+         write(text1, '(a)') ''
+      endif
+      write(print_to,'(a)') ' Electron screening length '//trim(adjustl(text1))
+      optional_output = .true.   ! there is at least some optional output
+   endif
+
 
    if (numpar%save_diff_peaks) then
       write(text1, '(f16.2)') Scell(1)%diff_peaks%hw
