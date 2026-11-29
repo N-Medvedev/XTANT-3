@@ -37,7 +37,7 @@ use Atomic_tools, only : get_near_neighbours, total_forces, Potential_super_cell
                         make_time_step_atoms_M, distance_to_given_cell, shortest_distance, find_sample_size
 use Electron_tools, only : set_initial_fe, update_fe, get_new_global_energy, find_band_gap, &
                      get_electronic_heat_capacity, electronic_entropy, Diff_Fermi_E, get_low_e_energy, get_total_el_energy, &
-                     get_orbital_resolved_data, identify_fragment_for_orbital
+                     get_orbital_resolved_data, identify_fragment_for_orbital, get_screening_vs_Te, get_screening_parameter
 use Nonadiabatic, only : Electron_ion_coupling_Mij, Electron_ion_coupling_Mij_complex, Electron_ion_collision_int, get_G_ei
 use TB_Koster_Slater, only: drij_drka, ddija_drkb, d2dija_drkb2, KS_Cmnj_orbital, d_KS_Cmnj_orbital, &
                      d2_KS_Cmnj_orbital, d2rij_drka_drlb
@@ -2320,6 +2320,24 @@ subroutine get_electronic_thermal_parameters(numpar, Scell, NSC, matter, Err)
    !----------------------------
    ! 3) Orbital-resolved electronic parameters:
    call get_orbital_resolved_data(Scell(NSC), matter, numpar%DOS_weights, numpar)  ! module "Electron_tools"
+
+   !----------------------------
+
+   ! 4) Electronic screening parameters:
+   if (numpar%screening_length%do_screening) then
+      ! a) transient one:
+      Scell(NSC)%e_screening%k_screening = get_screening_parameter(Scell(NSC)%V_sample, Scell(NSC)%Ei, &
+                                           fe=Scell(NSC)%fe)   ! module "Electron_tools"
+      ! b) equivalent equilibrium one:
+      Scell(NSC)%e_screening%k_screening_eq = get_screening_parameter(Scell(NSC)%V_sample, Scell(NSC)%Ei, &
+                                              Te=Scell(NSC)%TeeV, mu=Scell(NSC)%mu)   ! module "Electron_tools"
+   endif
+
+   if (numpar%screening_length%do_screening_Te) then
+      ! c) as a function of the electron tempreature:
+      call get_screening_vs_Te(numpar, Scell(NSC)%Ne_low, Scell(NSC)%V_sample, Scell(NSC)%Ei, Scell(NSC)%e_screening%Te_grid, &
+                               Scell(NSC)%e_screening%k_screening_Te)    ! module "Electron_tools"
+   endif
 
    !----------------------------
    ! Electron heat conductivity, if required (does not work well...).

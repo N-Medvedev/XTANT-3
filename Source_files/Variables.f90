@@ -97,7 +97,8 @@ subroutine deallocate_all()
    if (allocated(g_matter%Ph_MFP_tot%E)) deallocate(g_matter%Ph_MFP_tot%E)
    if (allocated(g_matter%Ph_MFP_tot%L)) deallocate(g_matter%Ph_MFP_tot%L)
 
-   call g_numpar%Frozen_atoms%free()   ! procedural function from module "Objects"
+   ! Deallocate arrays via built-in procedures for the defined types:
+   call g_numpar%Frozen_atoms%free()      ! procedural function from module "Objects"
 end subroutine deallocate_all
 
 

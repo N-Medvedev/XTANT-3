@@ -47,6 +47,13 @@ public :: Do_relaxation_time, set_initial_fe, find_mu_from_N_T, set_total_el_ene
 public :: get_new_global_energy, get_electronic_heat_capacity, get_total_el_energy, electronic_entropy
 public :: get_low_energy_distribution, set_high_DOS, get_Ce_and_mu, Diff_Fermi_Te, get_orbital_resolved_data
 public :: patch_distribution, identify_fragment_for_orbital, get_fragments_data_for_electrons
+public :: get_screening_vs_Te, get_screening_parameter
+
+
+
+real(8), parameter :: m_k = 1.0d0/(4.0d0 * g_Pi * g_e0)
+!real(8), parameter :: m_k = g_ke * g_e * 1.0d10  ! Constant in the Coulomb law, converting potential into [eV]
+
 
  contains
 
@@ -2150,8 +2157,8 @@ subroutine set_Erf_distribution(Ei,Te,mu,fe, Error_desript, norm_fe)
       f_norm = 2.0d0
    endif
    
-   print*, 'set_Erf_distribution'
-   
+   ! Test ptintout:
+   !print*, 'set_Erf_distribution'
    
    if (Te > 0.0d0) then
       do i = 1,size(Ei)
@@ -2232,6 +2239,160 @@ subroutine get_orbital_resolved_data(Scell, matter, DOS_weights, numpar)
    enddo ! i
 
 end subroutine get_orbital_resolved_data
+
+
+
+subroutine get_screening_vs_Te(numpar, Ntot, V, Ei, Te_grid, kappa_vs_Te)
+   type(Numerics_param), intent(in) :: numpar  ! numerical parameters
+   real(8), intent(in) :: Ntot      ! total number of electrons
+   real(8), intent(in) :: V         ! [A^3] supercell volume
+   real(8), dimension(:), intent(in) :: Ei            ! [eV] energy grid
+   real(8), dimension(:), intent(inout), allocatable  :: Te_grid       ! [K] temperature grid
+   real(8), dimension(:), intent(inout), allocatable :: kappa_vs_Te ! [1/A] screening parameter vs Te
+   !------------------------------
+   integer :: i, Nsiz, Nsiz_Te
+   real(8) :: Te, kappa, mu, Te_min, Te_max, dTe
+   logical :: kappa_needs_allocation
+
+   if (.not.allocated(Te_grid)) then      ! Te_grid is undefined
+      ! Define temperature grid:
+      Te_min = numpar%screening_length%Te_min
+      Te_max = numpar%screening_length%Te_max
+      dTe = numpar%screening_length%dTe
+      Nsiz_Te = 1 + int( abs((Te_max - Te_min)/dTe) )
+      ! Allocate the arrays:
+      allocate(Te_grid(Nsiz_Te), source = 0.0d0)
+      Te_grid(1) = Te_min     ! [K]
+      do i = 2, Nsiz_Te       ! Set the electronic temperature grid
+         Te_grid(i) = Te_grid(i-1) + dTe  ! [K]
+      enddo
+   else     ! Te_grid is defined
+      Nsiz_Te = size(Te_grid)      ! temperature grid size
+   endif
+
+   ! Make sure kappa array is allocated properly:
+   if (allocated(kappa_vs_Te)) then
+      if (size(kappa_vs_Te) /= Nsiz_Te) then
+         deallocate(kappa_vs_Te)
+      endif
+   endif
+   if (.not.allocated(kappa_vs_Te)) then
+      allocate(kappa_vs_Te(Nsiz_Te), source=0.0d0)
+   endif
+
+   do i = 1, Nsiz_Te ! for all temperatures on the grid
+      Te = Te_grid(i) * g_kb_EV     ! [K] -> [eV]
+
+      ! Get mu at this Te:
+      call Electron_Fixed_Te(Ei, Ntot, mu, Te) ! below
+
+      ! Get inverse secreening length at this Te:
+      kappa = get_screening_parameter(V, Ei, Te=Te, mu=mu)    ! below
+
+      ! Save into array:
+      kappa_vs_Te(i) = kappa
+   enddo ! i
+end subroutine get_screening_vs_Te
+
+
+function get_screening_parameter(V, Ei, fe, Te, mu) result(kappa)
+   real(8) kappa  ! [1/A] screening parameter
+   real(8), intent(in) :: V      ! [A^3] supercell volume
+   real(8), dimension(:), intent(in) :: Ei      ! [eV] energy grid
+   real(8), dimension(:), intent(in), optional :: fe      ! non-equilibrium distribution function
+   real(8), intent(in), optional :: Te, mu      ! temperature [eV], chem.potential [eV]
+   !---------------------
+   logical :: non_eq
+   real(8), dimension(:), allocatable :: diff_fe
+   real(8) :: dE, eps, dE2, kappa2, df, ne, Ef
+   integer :: i, Nsiz, j, k, count_non_zero
+
+   eps = 1.0d-6         ! degeneracy tollerance
+   kappa = -1.0d0       ! failure flag until proven otherwise
+   Nsiz = size(Ei)      ! grid size
+
+   ! Not enough points, or negative/undefined volume:
+   if (Nsiz < 3 .or. V <= 0.0d0) return
+
+   if (present(fe)) then      ! assume non-equilibrium ditribution
+      non_eq = .true.
+      if (size(fe) /= Nsiz) return      ! shapes must match
+   else     ! assume equilibrium distribution
+      if (present(Te) .and. present(mu)) then
+         non_eq = .false.
+      else ! not enough data provided, cannot evaluate kappa
+         return
+      endif
+   endif
+
+
+   allocate(diff_fe(Nsiz), source = 0.0d0)
+   count_non_zero = 0   ! to start with
+   ! Get derivative of the distribution function:
+   if (non_eq) then ! non-equilibirum distribution, use finite difference
+      do i = 1, Nsiz
+         if (i == 1) then ! edge case
+            dE = max(Ei(2) - Ei(1), eps) ! excluding degenerate levels
+            diff_fe(i) = (fe(2) - fe(1)) / dE
+         elseif (i == Nsiz) then ! edge case
+            j = Nsiz - 1
+            dE = max(Ei(Nsiz) - Ei(j), eps) ! excluding degenerate levels
+            diff_fe(i) = (fe(Nsiz) - fe(j)) / dE
+         else ! regular case, use three-point derivative:
+            j = i - 1
+            k = i + 1
+            dE = max(Ei(i) - Ei(j), eps)  ! left, excluding degenerate levels
+            dE2 = max(Ei(k) - Ei(i), eps) ! right, excluding degenerate levels
+
+            diff_fe(i) = -dE2/(dE*(dE+dE2)) * fe(j) + &
+                          (dE2-dE)/(dE*dE2) * fe(i) + &
+                          dE/(dE2*(dE+dE2)) * fe(k)
+         endif ! (i == 1)
+
+         ! count how many non-zero contributions do we have:
+         if (abs(diff_fe(i)) > eps*eps) then
+            count_non_zero = count_non_zero + 1
+         endif
+
+      enddo ! i
+   else ! equilibirum distribution, use analytical derivative
+      ! construct derivative of the distribution:
+      do i = 1, Nsiz
+         diff_fe(i) = 2.0d0 * Diff_Fermi_E(Te, mu, Ei(i))     ! below
+      enddo ! i
+      count_non_zero = Nsiz    ! mark this branch
+   endif
+
+
+   ! Get the screening parameter:
+   ! k^2 = e^2/(e0*V)*sum(df/dE), thus factor 10^10/g_e to convert [J*m] -> [eV*A]:
+   if (count_non_zero > 2) then ! distribtion is non-delta
+      df = -SUM(diff_fe(:))              ! sum of (-df/dE) > 0
+   else ! too close to delta function, use limiting case of free-electron gas
+      if (non_eq) then
+         ne = sum(fe)      ! total number of electrons
+         !i = maxloc(Ei(:), dim=1, mask = fe > 0.0d0)           ! finding highest occupied level
+         i = maxloc(Ei(:), dim=1, mask=(fe(:) > 0.0d0))
+
+         if (i < 1) return
+         Ef = Ei(i) - Ei(1)
+      else  ! no distribution present
+         ne = 2.0d0*real(count(Ei < mu), 8)  ! number of electrons by the populated levels
+         Ef = mu - Ei(1)
+      endif
+
+      if (Ef <= 0.0d0) return
+      df = 1.5d0*ne/Ef
+   endif
+
+   kappa2 = g_e * 1.0d10 / (g_e0 * V) * df     ! [1/A^2]
+
+   ! Test printout:
+   !write(*,'(a,3es)') 'get_screening_parameter:', kappa2, df, V
+
+   kappa = SQRT(max(kappa2, 0.0d0)) ! [1/A]
+   deallocate(diff_fe)
+end function get_screening_parameter
 
 
 

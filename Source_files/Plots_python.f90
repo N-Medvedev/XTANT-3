@@ -53,6 +53,7 @@ public :: collect_python_plots, execute_all_pyplots, create_python_plot_scripts,
 
 subroutine create_python_plot_scripts(Scell,matter,numpar,laser, file_path, file_temperatures, file_pressure, file_energies, &
 file_supercell, file_electron_properties, file_heat_capacity, file_heat_capacity_dyn, &
+file_electron_screening, file_electron_screening_Te, &
 file_numbers, file_orb, file_deep_holes, file_optics, file_Ei, file_PCF, file_NN, file_element_NN, file_electron_entropy, file_Te, file_mu, &
 file_atomic_entropy, file_atomic_temperatures, file_atomic_temperatures_part, file_force_velocity, &
 file_sect_displ, &
@@ -70,6 +71,8 @@ file_testmode, file_coupling, file_high_e, file_fragments)
    character(*), intent(in) :: file_electron_properties	! electron properties
    character(*), intent(in) :: file_heat_capacity  ! electronic heat capacity
    character(*), intent(in) :: file_heat_capacity_dyn  ! electronic heat conductivity dynamical
+   character(*), intent(in) :: file_electron_screening      ! electron screening parameter
+   character(*), intent(in) :: file_electron_screening_Te   ! electron screening parameter vs Te
    character(*), intent(in) :: file_numbers	! total numbers of electrons and holes
    character(*), intent(in) :: file_orb   ! orbital-resolved electron parameters
    character(*), intent(in) :: file_deep_holes	! deep-shell holes
@@ -236,6 +239,17 @@ file_testmode, file_coupling, file_high_e, file_fragments)
    if (numpar%do_kappa_dyn) then
       call Python_plot_heat_conductivity_dyn(numpar, file_heat_capacity_dyn, numpar%kappa_Te_min, numpar%kappa_Te_max, &
             'OUTPUT_electron_heat_conductivity_dyn.py') ! below
+   endif
+
+
+   ! Electronioc screening parameter:
+   if (numpar%screening_length%do_screening) then
+      call Python_plot_screening(numpar, file_electron_screening, t0, t_last, 'OUTPUT_electron_screening.py') ! below
+   endif
+
+   if (numpar%screening_length%do_screening_Te) then
+      call Python_plot_screening_Te(Scell(1), matter, numpar, file_electron_screening_Te, &
+                                    'OUTPUT_electron_screening_vs_Te.py', trim(adjustl(numpar%vid_extention)))   ! below
    endif
 
 
@@ -2533,6 +2547,87 @@ end subroutine Python_plot_heat_conductivity
 
 
 
+! Electronioc screening parameter:
+subroutine Python_plot_screening(numpar, file_heat_conductivity, t0, t_last, script_name)
+   type(Numerics_param), intent(in) :: numpar ! numerical parameters, including MC energy cut-off
+   real(8), intent(in) :: t0, t_last      ! starting and ending time
+   character(*), intent(in) :: file_heat_conductivity, script_name ! file with energy levels, script
+   !----------------
+   integer :: FN, i, i_col, NKOA, N_at, Nsiz, norb, N_types, N_col, i_at, i_types
+   integer, dimension(:), allocatable :: col_nums
+   character(30), dimension(:), allocatable :: col_labels, linestyle
+   character(300) :: File_name
+
+   ! Py script file:
+   File_name  = trim(adjustl(numpar%output_path))//trim(adjustl(numpar%path_sep))//trim(adjustl(script_name))
+   open(NEWUNIT=FN, FILE = trim(adjustl(File_name)), action="write", status="replace")
+
+   allocate(col_nums(2), source = 0)
+   allocate(col_labels(2))
+   allocate(linestyle(2))
+
+   col_nums(1) = 1
+   col_labels(1) = 'r"$\kappa$"'
+   linestyle(1) = '"-"'
+   col_nums(2) = 2
+   col_labels(2) = 'r"$\kappa_{eq}$"'
+   linestyle(2) = '"--"'
+
+   call Create_python_plot(FN, file_heat_conductivity, col_nums, col_labels, &
+      'Time (fs)', 'Screening parameter (1/A)', 'Electron screening parameter', &
+      "best", 'OUTPUT_screening_parameter', trim(adjustl(numpar%fig_extention)), &
+      x_min=t0, x_max=t_last, y_min=0.0d0, l_style=linestyle)     ! below
+
+   close(FN)
+   deallocate(col_nums, col_labels, linestyle)
+end subroutine Python_plot_screening
+
+
+subroutine Python_plot_screening_Te(Scell, matter, numpar, file_Screening, script_name, video_format)
+   type(Super_cell), intent(in) :: Scell ! super-cell with all the atoms inside
+   type(Solid), intent(in) :: matter ! parameters of the material
+   type(Numerics_param), intent(in) :: numpar ! numerical parameters, including MC energy cut-off
+   character(*), intent(in) :: file_Screening, script_name ! file with data, script
+   character(*), intent(in) :: video_format     ! which video format to print it out in
+   !----------------
+   integer :: FN, i, i_start, ind, j, k, Nsiz, i_at, N_types, NKOA, N_at, norb, i_col, i_cur, i_types
+   integer, dimension(:), allocatable :: col_nums
+   character(30), dimension(:), allocatable :: col_labels, linestyle, symbols
+   character(300) :: File_name
+   character(30) :: chtemp1
+   real(8) :: x_start, x_end
+
+   ! Py script file:
+   File_name  = trim(adjustl(numpar%output_path))//trim(adjustl(numpar%path_sep))//trim(adjustl(script_name))
+   open(NEWUNIT=FN, FILE = trim(adjustl(File_name)), action="write", status="replace")
+
+   ! Plot limits:
+   x_start = 0.0d0
+
+   ! allocate the arrays:
+   Nsiz = 1
+   allocate(col_nums(Nsiz), source = 0)
+   allocate(col_labels(Nsiz))
+   allocate(linestyle(Nsiz))
+
+   col_nums(1) = 1
+   col_labels(1) = '$\kappa$'
+   call select_linestyle(1, linestyle(1)) ! below
+
+   call Create_Python_animation(FN, file_Screening, col_nums, col_labels, &
+      'Temperature (K)', 'Screening parameter (1/A)', 'Electronic screening parameter', &
+      "best", 'OUTPUT_screening_parameter_vs_Te', trim(adjustl(video_format)), &
+      x_min=x_start, y_min=0.0d0, &
+      t_start=numpar%t_start, dt=numpar%dt_save, t_end=numpar%t_total, &
+      l_style=linestyle, &
+      first_line_in_front =.false.)     ! below
+
+   close(FN)
+   deallocate(col_nums, col_labels, linestyle)
+end subroutine Python_plot_screening_Te
+
+
+
 
 subroutine Python_plot_capacity(numpar, file_electron_properties, t0, t_last, script_name, convolved)
    type(Numerics_param), intent(in) :: numpar ! numerical parameters, including MC energy cut-off
@@ -4205,7 +4300,7 @@ subroutine Create_Python_animation(FN, Data_file, col_nums, col_labels, &
 
       write(FN,'(a)') '    # Update legend text (first entry only):'
       write(FN,'(a)') '    time_fs = i*'//trim(adjustl(dt_txt))//' + ('//trim(adjustl(t_start_txt))//')'
-      write(FN,'(a)') '    legend.get_texts()[0].set_text(f"{time_fs:6.1f} fs '//trim(adjustl(col_labels(1)))//'")'
+      write(FN,'(a)') '    legend.get_texts()[0].set_text(rf"{time_fs:6.1f} fs '//trim(adjustl(col_labels(1)))//'")'
 
       write(FN,'(a)') '    # Convert figure to image'
       write(FN,'(a)') '    fig.canvas.draw()'
@@ -4263,7 +4358,7 @@ subroutine Create_Python_animation(FN, Data_file, col_nums, col_labels, &
 
    write(FN,'(a)') '        # Update legend text (first entry only):'
    write(FN,'(a)') '        time_fs = i*'//trim(adjustl(dt_txt))//' + ('//trim(adjustl(t_start_txt))//')'
-   write(FN,'(a)') '        legend.get_texts()[0].set_text(f"{time_fs:6.1f} fs '//trim(adjustl(col_labels(1)))//'")'
+   write(FN,'(a)') '        legend.get_texts()[0].set_text(rf"{time_fs:6.1f} fs '//trim(adjustl(col_labels(1)))//'")'
 
    write(FN,'(a)') '        # Draw and save frame'
    write(FN,'(a)') '        fig.canvas.draw()'

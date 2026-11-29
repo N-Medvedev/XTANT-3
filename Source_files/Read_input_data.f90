@@ -133,9 +133,12 @@ subroutine initialize_default_values(matter, numpar, laser, Scell)
    Scell(1)%Ta_conf_run_average(:) = 0.0d0   ! last values of Ta_config
    Scell(1)%Ta_conf_run_average_count = 0    ! starting number of staeps for running average
    Scell(1)%fragments%N_frag_max = 1         ! target as one fragment to start with
-
    numpar%t_total = 1000.0d0 ! total duration of simulation [fs]
+
+   ! Laser pulse options:
    call initialize_default_laser(laser, 1) ! initialize 1 pulse by default
+
+   ! Optiocal model options:
    numpar%optic_model = 0 ! no optical calculations by default
    numpar%do_drude = .false.	! excluded optical calculations
    Scell(1)%eps%all_w = .false.	! excluded spectral calculations
@@ -152,7 +155,8 @@ subroutine initialize_default_values(matter, numpar, laser, Scell)
    Scell(1)%eps%teta = 0.0d0	! Angle of prob-pulse with respect to normal [degrees]
    Scell(1)%eps%teta = Scell(1)%eps%teta*g_Pi/(180.0d0) !c [radians]
    Scell(1)%eps%dd = 100.0d0	! material thickness [nm]
-   ! number of unit-cells in X,Y,Z: 
+
+   ! number of unit-cells in X,Y,Z:
    matter%cell_x = 1
    matter%cell_y = 1
    matter%cell_z = 1
@@ -164,6 +168,7 @@ subroutine initialize_default_values(matter, numpar, laser, Scell)
 #else ! if you set to use OpenMP in compiling: 'make OMP=no'
    numpar%NOMP = 1   ! unparallelized by default
 #endif
+   ! Output options:
    numpar%output_path = ''    ! to start with, no name to output given yet
    numpar%output_extra_name = '' ! no replacement text in the output folder name
    numpar%output_name_add = ''   ! no additional text in the output folder name
@@ -173,6 +178,7 @@ subroutine initialize_default_values(matter, numpar, laser, Scell)
    numpar%print_Ta = .false.  ! no need in various atomic temperature definitions
    numpar%print_Fv = .false.  ! no need in <force*velocity> correlator
    numpar%print_fragments = .false. ! no need to analyze separate fragments of material
+   ! Initialization options:
    numpar%ind_starting_V = 2  ! by default, set Maxwellian starting velocities
    numpar%ind_exact_Ta = 0    ! by default, use simple sampling of atomic velocities
    numpar%vel_from_file = .false.   ! velosities are not read from file
@@ -192,7 +198,7 @@ subroutine initialize_default_values(matter, numpar, laser, Scell)
    matter%p_ext = 0.0d0     ! No external pressure by default [Pa]
    numpar%el_ion_scheme = 0	! scheme (0=decoupled electrons; 1=enforced energy conservation; 2=T=const; 3=BO)
    numpar%t_Te_Ee = 1.0d-5	! when to start coupling
-   numpar%NA_kind = -1	! -1=Landau; 0=no coupling, 1=dynamical coupling (2=Fermi-golden_rule)
+   numpar%NA_kind = -1      ! -1=Landau; 0=no coupling, 1=dynamical coupling (2=Fermi-golden_rule)
    numpar%Nonadiabat = .true.  ! included
    numpar%V_scaling = 0    ! Method of atomic velosity scaling
    numpar%ind_at_distr = 0 ! 0=Maxwellian; 1=transient nonequilibrium
@@ -204,15 +210,23 @@ subroutine initialize_default_values(matter, numpar, laser, Scell)
    numpar%scc_gam_ind = 0  ! Wolf's Coulomb model
    numpar%scc_mix = 1.0d0  ! maximal mixing
    numpar%t_NA = 1.0d-3	! [fs] start of the nonadiabatic
-   numpar%acc_window = 5.0d0	! [eV] acceptance window for nonadiabatic coupling:
+   numpar%acc_window = 15.0d0	! [eV] acceptance window for nonadiabatic coupling:
    numpar%do_DOS = .false.    ! DOS calculation
+   numpar%save_CDF = .false.    ! fitted oscillators CDF printout
+   ! Electron screening length model options:
+   numpar%screening_length%do_screening = .false.     ! screening parameter calculations
+   numpar%screening_length%do_screening_Te = .false.  ! screening parameter on grid calculations
+   numpar%screening_length%Te_min    = 300.0d0   ! [K]
+   numpar%screening_length%Te_max    = 30000.0d0 ! [K]
+   numpar%screening_length%dTe       = 100.0d0   ! [K]
+   ! Electron heat conductivity model parameters:
    numpar%do_kappa = .false.  ! electron heat conductivity calculation
    numpar%do_kappa_dyn = .false.  ! dynamic electron heat conductivity calculation
-   numpar%save_CDF = .false.    ! fitted oscillators CDF printout
    numpar%kappa_Te_min = 300.0d0 ! [K]
    numpar%kappa_Te_max = 30000.0d0  ! [K]
    numpar%kappa_dTe = 100.0d0 ! [K]
    numpar%kappa_model = 0  ! default model index
+   ! Thermostat parameters:
    numpar%do_cool = .false.	! quenching excluded
    numpar%at_cool_start = 2500.0	! starting from when [fs]
    numpar%at_cool_dt = 40.0	! how often [fs]
@@ -223,10 +237,12 @@ subroutine initialize_default_values(matter, numpar, laser, Scell)
    matter%T_bath_e = matter%T_bath_e/g_kb	! [eV] thermostat temperature
    matter%tau_bath = 300.0d0	! [fs] time constant of cooling for atoms
    matter%tau_bath_e = 300.0d0	! [fs] time constant of cooling for electrons
+   ! Cufoff model:
    numpar%E_cut = 10.0d0 ! [eV] cut-off energy for high
    numpar%E_cut_dynamic = .false. ! do not change E_cut
    numpar%E_work = 1.0d30 ! [eV] work function (exclude electron emission)
    numpar%E_Coulomb = 0.0d0 ! [eV] Coulomb attraction of electrons back to the material
+   ! Saving options:
    numpar%save_hw_spectrum = .false.      ! printout photon spectrum
    numpar%save_Ei = .false.	! excluded printout energy levels (band structure)
    numpar%save_DOS = .false.	! excluded calculation and printout of DOS
@@ -7423,6 +7439,7 @@ subroutine interprete_photon_units(ch_temp, var_in, var_out, print_message)
    logical, intent(in) :: print_message
    !--------------------
    real(8) :: nm, coef_out, f
+   real(8) :: r_var(3)
 
    !print*, 'interprete_photon_units:', ch_temp, var_in, var_out
    if (trim(adjustl(ch_temp(1:1))) == '!') then ! it is a comment line, not units
@@ -7624,7 +7641,7 @@ subroutine interpret_user_data_INPUT(FN, File_name, count_lines, string_in, Scel
    !--------------------------
    real(8), dimension(3) :: read_var   ! fluence: starting, ending, step; all in [eV/atom]
    integer :: Reason, num_phon, i, N
-   real(8) :: i_min, i_max
+   real(8) :: i_min, i_max, r_var(3)
    logical :: read_well
    character(200) :: Error_descript, temp_ch, string
    character(20) :: temp_ch1, temp_ch2, temp_ch3
@@ -7865,6 +7882,36 @@ subroutine interpret_user_data_INPUT(FN, File_name, count_lines, string_in, Scel
    !----------------------------------
    case ('print_cdf', 'save_cdf', 'get_cdf')
       numpar%save_CDF = .true.   ! printout CDF file with oscillators
+
+   !----------------------------------
+   case ('print_screening', 'save_screening', 'do_screening')
+      numpar%screening_length%do_screening = .true.   ! printout electron screening length
+      ! Rread the full line again to see if Te grid is requested:
+      read(string_in,*,IOSTAT=Reason) string, r_var(1), r_var(2), r_var(3)
+      numpar%screening_length%do_screening_Te = .true.   ! printout electron screening length on Te grid
+
+
+      print*, 'print_screening:', numpar%screening_length%do_screening, numpar%screening_length%do_screening_Te, r_var(1), r_var(2), r_var(3)
+
+
+      if (Reason /= 0) then   ! use default values
+         numpar%screening_length%do_screening_Te = .false.   ! don't printout electron screening length on Te grid
+      else
+         numpar%screening_length%Te_min   = r_var(1)
+         numpar%screening_length%Te_max   = r_var(2)
+         numpar%screening_length%dTe      = r_var(3)
+      endif
+   !----------------------------------
+   case ('print_screening_grid', 'save_screening_grid', 'do_screening_grid')
+      numpar%screening_length%do_screening_Te = .true.   ! printout electron screening length on Te grid
+      numpar%screening_length%do_screening = .true.   ! printout electron screening length
+      ! Rread the full line again to see if Te grid is requested:
+      read(string_in,*,IOSTAT=Reason) string, r_var(1), r_var(2), r_var(3)
+      if (Reason == 0) then   ! overwrite default values only if possible, but continue with default if not
+         numpar%screening_length%Te_min   = r_var(1)
+         numpar%screening_length%Te_max   = r_var(2)
+         numpar%screening_length%dTe      = r_var(3)
+      endif
 
    !----------------------------------
    case ('kappa', 'conductivity', 'do_kappa', 'get_kappa', 'kappa_dyn', 'kappa_dynamical')

@@ -217,7 +217,6 @@ if (g_numpar%MPI_param%process_rank == 0) then   ! only MPI master process does 
    end select
 endif
 
-
 !IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
 ! Project-specific analysis of C60:
 ! call C60_vdW_vs_Coulomb(g_Scell, g_numpar, g_matter, layers=2) ! Module "TB"
