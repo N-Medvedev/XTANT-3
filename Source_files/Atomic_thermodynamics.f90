@@ -491,6 +491,11 @@ subroutine get_fragments_data(Scell, NSC, numpar, matter)
    logical, dimension(:), allocatable :: fragment_mask
    logical :: needs_allocation
 
+
+   ! Check if fragment analysis is required:
+   if (.not.numpar%print_fragments) return
+
+
    allocate(fragment_mask(size(Scell(NSC)%MDAtoms)))
 
    ! Find unconnected fragments of which the material is constructed (can be one piece too):
