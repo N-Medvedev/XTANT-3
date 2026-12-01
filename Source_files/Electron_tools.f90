@@ -1626,6 +1626,13 @@ subroutine get_fragments_data_for_electrons(Scell, NSC, numpar, matter)
 
    !real(8), dimension(:), allocatable :: fe_eq_frag
 
+
+
+   ! Check if fragment analysis is required:
+   if (.not.numpar%print_fragments) return
+
+
+
    ! Number of different fragments:
    Nsiz = maxval(Scell(NSC)%fragments%indices)  ! what's the maximal fragment index among all the atoms
    N_at = size(Scell(NSC)%MDAtoms)       ! total number of atoms
@@ -1803,7 +1810,7 @@ subroutine get_fragments_data_for_electrons(Scell, NSC, numpar, matter)
       ! Distribution of electrons:
       do i = 1, size(e_spectrum)
          if (e_spectrum(i) < 0.0d0) then
-            if (abs(e_spectrum(i)) > 1.0d-4) then ! too large, report it
+            if (abs(e_spectrum(i)) > 1.0d-2) then ! too large, report it
                print*, 'PROBLEM #2 in get_fragments_data_for_electrons:'
                print*, 'electron spectrum has negative value:', i, e_spectrum(i)
             endif

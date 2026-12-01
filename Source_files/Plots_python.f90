@@ -4842,7 +4842,9 @@ subroutine collect_python_plots(path_sep, out_path, skip_execution)
 
    ! Save the names of all gnuplot scripts into this file:
    if (trim(adjustl(path_sep)) == '\') then  ! if it is Windows
-      command = 'dir /o-d "'//trim(adjustl(output_path))//'"\*.py /b >'//trim(adjustl(File_name_withquotes))
+      !command = 'dir /o-d "'//trim(adjustl(output_path))//'"\*.py /b >'//trim(adjustl(File_name_withquotes))
+      command = 'dir /b /o-d "'//trim(adjustl(output_path))//'\*.py" > '//trim(adjustl(File_name_withquotes))
+
    else ! linux:
       command = "ls -t "//trim(adjustl(output_path))//" | grep '.py' >"//trim(adjustl(File_name))
    endif
