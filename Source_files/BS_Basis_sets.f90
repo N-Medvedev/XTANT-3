@@ -212,7 +212,7 @@ subroutine find_basis_set_for_element(El_Name, Basis_name, Basis, path_sep, Erro
    print*, '--------------------------------------------'
    
    ! Read all file names with basis sets into the file:
-   call system(trim(adjustl(command)))
+   call execute_command_line(trim(adjustl(command)))
    
    FN = 9998
    inquire(file=trim(adjustl(File_name)),exist=file_exist)
