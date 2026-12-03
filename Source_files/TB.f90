@@ -2883,6 +2883,9 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
       elseif (numpar%do_kappa .or. (abs(numpar%optic_model) == 4) .or. (abs(numpar%optic_model) == 5)) then ! if requested
          !call diagonalize_complex8_Hamiltonian(numpar, CHij_temp, Ei, CSij, CHij_orth, CWF_orth)    ! below
          call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei, CSij, CHij_orth, CWF_orth)    ! below
+      elseif (numpar%save_DOS .and. ((abs(ksx) > 1.0d-14) .or. (abs(ksy) > 1.0d-14) .or. (abs(ksz) > 1.0d-14))) then
+         ! DOS on a k-point grid: the eigenvalues and eigenvectors at THIS k point are needed:
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei, CSij)    ! below
       else  ! gamma point, no need to diagonalize
          if (.not.allocated(Ei)) then
             allocate(Ei(size(Scell(NSC)%Ei)), source=Scell(NSC)%Ei)
@@ -2901,6 +2904,9 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
       elseif (numpar%do_kappa .or. (abs(numpar%optic_model) == 4) .or. (abs(numpar%optic_model) == 5)) then ! if requested
          call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei, CHij_orth=CHij_orth, CWF_orth=CWF_orth)    ! below
          !CWF_orth = TRANSPOSE(CWF_orth)   ! test
+      elseif (numpar%save_DOS .and. ((abs(ksx) > 1.0d-14) .or. (abs(ksy) > 1.0d-14) .or. (abs(ksz) > 1.0d-14))) then
+         ! DOS on a k-point grid: the eigenvalues and eigenvectors at THIS k point are needed:
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei)    ! below
       else  ! gamma point, no need to diagonalize
          if (.not.allocated(Ei)) then
             allocate(Ei(size(Scell(NSC)%Ei)), source=Scell(NSC)%Ei)
@@ -5930,8 +5936,12 @@ subroutine Get_pressure(Scell, numpar, matter, P, stress_tensor_OUT)
    ! Invert sigma tensor:
    call Invers_3x3(sigma_tensor, sigma_inversed, 'Get_pressure')	! module "Algebra_tools"
    
-   ! Calculate the stress tensor (factor 1.0e40 is to convert from [kg/A/fs^2] to [kg/m/s^2]):
-   stress_tensor(:,:) = Scell(NSC)%SCforce%total(:,:) * matter%W_PR * sigma_inversed(:,:) * 1.0d40	! [kg/m/s^2]
+   ! Calculate the stress tensor (factor 1.0e40 is to convert from [kg/A/fs^2] to [kg/m/s^2]).
+   ! Use matrix product, not the element-wise one: W*F_h = sigma*Pi (kinetic part sigma*K, potential part -dE/dh),
+   ! so Pi = sigma^-1 (W*F_h):
+   !stress_tensor(:,:) = Scell(NSC)%SCforce%total(:,:) * matter%W_PR * sigma_inversed(:,:) * 1.0d40	! [kg/m/s^2]
+   stress_tensor(:,:) = matmul(sigma_inversed(:,:), Scell(NSC)%SCforce%total(:,:)) * matter%W_PR * 1.0d40	! [kg/m/s^2]
+
    
    ! OUTPUT, pressure and stress tensor:
    P = 1.0d0/3.0d0 * ( stress_tensor(1,1) + stress_tensor(2,2) + stress_tensor(3,3) )

@@ -4577,21 +4577,35 @@ subroutine Print_title(print_to, Scell, matter, laser, numpar, label_ind)
 
    if (numpar%save_DOS) then
       write(print_to,'(a, f7.5, a)') ' Density of states (DOS); smearing used: ', numpar%Smear_DOS, ' [eV]'
-      select case (ABS(numpar%optic_model))	! use multiple k-points, or only gamma
-      case (2,4:5)   ! multiple k points
+      ! The DOS is evaluated on the k grid whenever one is given:
+      if ( ((numpar%ixm*numpar%iym*numpar%izm > 1) .or. allocated(numpar%k_grid)) .and. &
+           (ABS(numpar%optic_model) /= 2) .and. (ABS(numpar%optic_model) /= 4) .and. (ABS(numpar%optic_model) /= 5) ) then
          write(text1, '(i10)') numpar%ixm
          write(text2, '(i10)') numpar%iym
          write(text3, '(i10)') numpar%izm
          if (allocated(numpar%k_grid)) then
-            write(print_to,'(a,a,a,a,a,a)') ' calculated on the user-defined grid for points: ', &
-               trim(adjustl(text1)),'x',trim(adjustl(text2)),'x',trim(adjustl(text3))
+            write(print_to,'(a,i0,a)') ' calculated on the user-defined grid of k points: ', size(numpar%k_grid,1), ' points'
          else
             write(print_to,'(a,a,a,a,a,a)') ' calculated on Monkhorst-Pack grid for points: ', &
                trim(adjustl(text1)),'x',trim(adjustl(text2)),'x',trim(adjustl(text3))
          endif
-      case default   ! gamma point
-         write(print_to,'(a)') ' calculated at the Gamma point'
-      end select
+      else
+         select case (ABS(numpar%optic_model))	! use multiple k-points, or only gamma
+         case (2,4:5)   ! multiple k points
+            write(text1, '(i10)') numpar%ixm
+            write(text2, '(i10)') numpar%iym
+            write(text3, '(i10)') numpar%izm
+            if (allocated(numpar%k_grid)) then
+               write(print_to,'(a,a,a,a,a,a)') ' calculated on the user-defined grid for points: ', &
+                  trim(adjustl(text1)),'x',trim(adjustl(text2)),'x',trim(adjustl(text3))
+            else
+               write(print_to,'(a,a,a,a,a,a)') ' calculated on Monkhorst-Pack grid for points: ', &
+                  trim(adjustl(text1)),'x',trim(adjustl(text2)),'x',trim(adjustl(text3))
+            endif
+         case default   ! gamma point
+            write(print_to,'(a)') ' calculated at the Gamma point'
+         end select
+      endif
       optional_output = .true.   ! there is at least some optional output
    endif
 
