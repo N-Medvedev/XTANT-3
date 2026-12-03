@@ -1623,14 +1623,24 @@ subroutine get_fragments_data_for_electrons(Scell, NSC, numpar, matter)
    logical, dimension(:), allocatable :: fragment_mask
    real(8), dimension(:), allocatable :: e_spectrum, E_e_spectrum
    character(80) :: error_part
+   logical :: do_fragments
 
    !real(8), dimension(:), allocatable :: fe_eq_frag
 
-
-
+   !------------------
    ! Check if fragment analysis is required:
-   if (.not.numpar%print_fragments) return
-
+   do_fragments = .false. ! to start with
+   if (numpar%print_fragments) then ! if it's explicitly required
+      do_fragments = .true.
+   endif
+   ! If it's needed for calculation of coupling:
+   select case (numpar%ind_at_distr) ! scheme of atomic energy distribution to use
+   case (2) ! local distribution: energy transfer to individual atoms
+      do_fragments = .true.
+   end select
+   ! Check conditions:
+   if (.not.do_fragments) return ! If there is no reason to continue
+   !------------------
 
 
    ! Number of different fragments:
@@ -1803,28 +1813,31 @@ subroutine get_fragments_data_for_electrons(Scell, NSC, numpar, matter)
    if (numpar%MPI_param%process_rank == 0) then ! only master process does it
       ! Number of electrons:
       if ( abs(sum(Scell(NSC)%fragments%N_e(:)) - Scell(NSC)%Ne) > 1.0d-4*Scell(NSC)%Ne ) then
-         print*, 'PROBLEM #1 in get_fragments_data_for_electrons:'
+         print*, 'Potential problem #1 in get_fragments_data_for_electrons:'
          print*, 'electrons in fragments do not add up to total Ne:', sum(Scell(NSC)%fragments%N_e(:)), Scell(NSC)%Ne
+         print*, 'Ignoring it...'
       endif
 
-      ! Distribution of electrons:
-      do i = 1, size(e_spectrum)
-         if (e_spectrum(i) < 0.0d0) then
-            if (abs(e_spectrum(i)) > 1.0d-2) then ! too large, report it
-               print*, 'PROBLEM #2 in get_fragments_data_for_electrons:'
-               print*, 'electron spectrum has negative value:', i, e_spectrum(i)
-            endif
-            e_spectrum(i) = 0.0d0      ! enforce it to be within the boundary
-         endif ! (e_spectrum(i) < -1.0d-12)
-
-         if (e_spectrum(i) > 2.0d0) then ! out of bound, can't be above 2
-            if (e_spectrum(i) > 2.0000001d0) then ! outside of numerical precision, report it
-               print*, 'PROBLEM #3 in get_fragments_data_for_electrons:'
-               print*, 'electron spectrum out of bound:', i, e_spectrum(i)
-            endif
-            e_spectrum(i) = 2.0d0      ! enforce it to be within the boundary
-         endif ! (e_spectrum(i) > 2.0d0)
-      enddo
+!       ! Distribution of electrons:
+!       do i = 1, size(e_spectrum)
+!          if (e_spectrum(i) < 0.0d0) then
+!             if (abs(e_spectrum(i)) > 1.0d-2) then ! too large, report it
+!                print*, 'Potential problem #2 in get_fragments_data_for_electrons:'
+!                print*, 'electron spectrum has negative value:', i, e_spectrum(i)
+!                print*, 'Excluding negative contribution...'
+!             endif
+!             e_spectrum(i) = 0.0d0      ! enforce it to be within the boundary
+!          endif ! (e_spectrum(i) < -1.0d-12)
+!
+!          if (e_spectrum(i) > 2.0d0) then ! out of bound, can't be above 2
+!             if (e_spectrum(i) > 2.0000001d0) then ! outside of numerical precision, report it
+!                print*, 'Potential problem #3 in get_fragments_data_for_electrons:'
+!                print*, 'electron spectrum out of bound:', i, e_spectrum(i)
+!                print*, 'Excluding excessive contribution...'
+!             endif
+!             e_spectrum(i) = 2.0d0      ! enforce it to be within the boundary
+!          endif ! (e_spectrum(i) > 2.0d0)
+!       enddo
    endif
 
    if (allocated(orbital_fragments)) deallocate(orbital_fragments)

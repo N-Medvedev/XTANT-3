@@ -1980,7 +1980,7 @@ subroutine get_Mulliken_each_atom(Mulliken_model, Scell, matter, numpar, forced_
    select case (numpar%V_scaling)
    case default   ! global scaling, no need in the density matrix
       do_local_scaling = .false.
-   case (1) ! local scalingm requires density matrix
+   case (1) ! local scaling requires density matrix
       do_local_scaling = .true.
    endselect
 
