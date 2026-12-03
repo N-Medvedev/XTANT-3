@@ -24,7 +24,7 @@
 MODULE Electron_tools
 use Universal_constants
 use Objects
-use Algebra_tools, only : Two_Vect_Matr, sort_array
+use Algebra_tools, only : Two_Vect_Matr, sort_array, mkl_matrix_mult
 use Little_subroutines, only : Find_in_array_monoton, Fermi_interpolation, linear_interpolation, print_progress
 use MC_cross_sections, only : TotIMFP, Mean_free_path
 use Electron_electron_scattering, only: get_Boltzmann_alpha_beta, Boltzmann_solution, Boltzmann_solution2, &
@@ -1242,9 +1242,9 @@ subroutine patch_distribution(fe, Ei, Scell, numpar)
       enddo
 
       if (trouble_present) then  ! Oh well, I am out of ideas...
-         print*, 'Problem persists, we may have lost some particles and energy...'
+         print*, 'Electron distribution signaling: Problem persists, we may have lost some particles and energy...'
       else  ! Yey, it worked!
-         print*, 'Problem avoided, nothing to worry about.'
+         print*, 'Electron distribution signaling: Problem avoided, nothing to worry about.'
       endif
    endif
 end subroutine patch_distribution
@@ -1589,6 +1589,7 @@ subroutine identify_fragment_for_orbital(Scell)
 
    if (.not. allocated(Scell%Dmatrix)) then     ! warn me
       print*, "In identify_fragment_for_orbital, matrix Scell%Dmatrix unallocated: ", allocated(Scell%Dmatrix)
+      call update_orbital_weights(Scell)   ! below
    endif
 
    ! For all energy levels, identify which fragment they belong by the maximal contribution of the atomic orbitals into this level:
@@ -1606,6 +1607,33 @@ subroutine identify_fragment_for_orbital(Scell)
       !Scell%fragments%indices(i_max)     ! this identifies the fragment
    enddo
 end subroutine identify_fragment_for_orbital
+
+
+subroutine update_orbital_weights(Scell)
+   ! Weights of the atomic orbitals (rows) in the energy levels (columns) for the current eigenvectors (columns of
+   ! Scell%Ha), the same matrix as Scell%Dmatrix of get_Mulliken_each_atom (TB.f90):
+   ! D(k,j) = Ha(k,j) * SUM(Ha(:,j) * Sij(k,:)) in a nonorthogonal basis, Ha(k,j)**2 in an orthogonal one;
+   ! here with one BLAS matrix product (S * Ha) instead of the double loop.
+   type(Super_cell), intent(inout) :: Scell  ! supercell with all the atoms as one object
+   !--------------
+   real(8), dimension(:,:), allocatable :: SC
+   integer :: Nsiz
+
+   Nsiz = size(Scell%Ha,1)  ! total number of orbitals
+   if (allocated(Scell%Dmatrix)) then
+      if (size(Scell%Dmatrix,1) /= Nsiz) deallocate(Scell%Dmatrix)
+   endif
+   if (.not.allocated(Scell%Dmatrix)) allocate(Scell%Dmatrix(Nsiz,Nsiz), source = 0.0d0)
+
+   if (allocated(Scell%Sij)) then   ! nonorthogonal basis
+      allocate(SC(Nsiz,Nsiz), source = 0.0d0)
+      call mkl_matrix_mult('N', 'N', Scell%Sij, Scell%Ha, SC)   ! module "Algebra_tools"
+      Scell%Dmatrix = Scell%Ha * SC
+      deallocate(SC)
+   else ! orthogonal basis
+      Scell%Dmatrix = Scell%Ha * Scell%Ha
+   endif
+end subroutine update_orbital_weights
 
 
 
@@ -1650,6 +1678,13 @@ subroutine get_fragments_data_for_electrons(Scell, NSC, numpar, matter)
    N_orb = N_orb_tot/N_at           ! orbitals per atom
 
    allocate(fragment_mask(N_at))
+
+   ! The orbital weights Scell(NSC)%Dmatrix are used below on every call, but get_Mulliken_each_atom (TB.f90) builds
+   ! them only when Mulliken charges or local velocity scaling are requested, and not necessarily on this time-step.
+   ! Without them the loops below read an unallocated array (segmentation fault). Compute them here for the current
+   ! eigenvectors (one BLAS matrix product):
+   call update_orbital_weights(Scell(NSC))   ! above
+
 
    if (.not.allocated(Scell(NSC)%orb_in_atom)) then ! it's a first call
       call identify_fragment_for_orbital(Scell(NSC))  ! above
@@ -2431,7 +2466,7 @@ subroutine get_electronic_heat_capacity(Scell, NSC, Ce, do_kappa, DOS_weights, C
    real(8) :: nat   ! number of atoms
    real(8) :: Te	! current electron temperature [eV]
    real(8) :: mu	! current electron chemical potential [eV]
-   real(8) :: dmu, dTe, mu0	! electron differential chemical potential [eV], temperature [eV]
+   real(8) :: dmu, dTe, mu0, mu1    ! electron differential chemical potential [eV], temperature [eV]
    real(8) :: Dens	 ! atomic density
    real(8) :: coef   ! conversion coefficients with units
    real(8) :: C1, C2, V
@@ -2449,7 +2484,8 @@ subroutine get_electronic_heat_capacity(Scell, NSC, Ce, do_kappa, DOS_weights, C
    allocate(Ce_i(size(Scell(NSC)%Ei)))
 
    dTe = 10.0d0/g_kb    ! [eV] -> [K]
-   Ntot = dble(Scell(NSC)%Ne)
+   !Ntot = dble(Scell(NSC)%Ne)
+   Ntot = dble(Scell(NSC)%Ne_low)
    nat = dble(Scell(NSC)%Na) ! number of atoms
 
    ! 1) Low-energy electrons populating TB-band structure:
@@ -2460,27 +2496,54 @@ subroutine get_electronic_heat_capacity(Scell, NSC, Ce, do_kappa, DOS_weights, C
    endif
    if (present(mu_in)) then   ! use the provided value
       mu = mu_in
-   else ! use the default one from the supercell
-      mu = Scell(NSC)%mu
+   !else ! use the default one from the supercell
+   !   mu = Scell(NSC)%mu
+   else ! mu(Te) recomputed, consistent with the levels, Te and Ntot (not the stored Scell%mu)
+      if (present(norm_fe)) then
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu, Te, norm_fe)
+      else
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu, Te)
+      endif
+
    endif
 
-   if (present(norm_fe)) then
-      call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe, norm_fe) ! in case if the electron temperature is given
-   else
-      call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe) ! in case if the electron temperature is given
+   !dmu = (mu0 - mu)/dTe
+   ! Get the mu0 and mu1 to evaluate dmu:
+   if (Te > dTe) then
+      if (present(norm_fe)) then
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe/2.0d0, norm_fe)
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu1, Te-dTe/2.0d0, norm_fe)
+      else
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe/2.0d0)
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu1, Te-dTe/2.0d0)
+      endif
+      dmu = (mu0 - mu1)/dTe
+   else  ! very low Te: one-sided difference
+      if (present(norm_fe)) then
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe, norm_fe)
+      else
+         call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe)
+      endif
+      dmu = (mu0 - mu)/dTe
    endif
-   dmu = (mu0 - mu)/dTe
+
+
+
    if (present(norm_fe)) then ! normalization of fe provided:
       if (do_partial) then
-         call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i, DOS_weights, Ce_partial, norm_fe)   ! below
+         !call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i, DOS_weights, Ce_partial, norm_fe)   ! below
+         call Get_Ce(Scell(NSC)%Ei, Te, mu, dmu, Ce, Ce_i, DOS_weights, Ce_partial, norm_fe)   ! below
       else  ! no partial contributions required:
-         call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i, norm_fe=norm_fe)   ! below
+         !call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i, norm_fe=norm_fe)   ! below
+         call Get_Ce(Scell(NSC)%Ei, Te, mu, dmu, Ce, Ce_i, norm_fe=norm_fe)   ! below
       endif
    else  ! default normalization of fe:
       if (do_partial) then
-         call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i, DOS_weights, Ce_partial)   ! below
+         !call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i, DOS_weights, Ce_partial)   ! below
+         call Get_Ce(Scell(NSC)%Ei, Te, mu, dmu, Ce, Ce_i, DOS_weights, Ce_partial)   ! below
       else  ! no partial contributions required:
-         call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i)   ! below
+         !call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce, Ce_i)   ! below
+         call Get_Ce(Scell(NSC)%Ei, Te, mu, dmu, Ce, Ce_i)   ! below
       endif
    endif
 
@@ -2535,7 +2598,7 @@ subroutine get_Ce_and_mu(Scell, NSC, Te_in, Ei, Ce, mu, mu_on_gamma)
    real(8) :: Ntot   ! number of electrons
    real(8) :: nat    ! number of atoms
    real(8) :: Te     ! current electron temperature [eV]
-   real(8) :: dmu, dTe, mu0   ! electron differential chemical potential [eV], temperature [eV]
+   real(8) :: dmu, dTe, mu0, mu1   ! electron differential chemical potential [eV], temperature [eV]
    real(8) :: Dens   ! atomic density
    real(8) :: coef   ! conversion coefficients with units
    real(8) :: V      ! Volume
@@ -2558,20 +2621,31 @@ subroutine get_Ce_and_mu(Scell, NSC, Te_in, Ei, Ce, mu, mu_on_gamma)
       ! Get mu:
       call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu, Te) ! below
       ! Get mu0:
-      call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe) ! below
-      dmu = (mu0 - mu)/dTe    ! (d mu/ d Te)
+      !call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe) ! below
+      !dmu = (mu0 - mu)/dTe    ! (d mu/ d Te)
+
+      ! Get mu0, mu1, central difference around Te:
+      call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu0, Te+dTe/2.0d0) ! below
+      call Electron_Fixed_Te(Scell(NSC)%Ei, Ntot, mu1, max(Te-dTe/2.0d0, 1.0d-6)) ! below
+      dmu = (mu0 - mu1)/(Te + dTe/2.0d0 - max(Te-dTe/2.0d0, 1.0d-6))    ! (d mu/ d Te)
+
 !       ! Get Ce in arb.units:
 !       call Get_Ce(Scell(NSC)%Ei, Te+dTe/2.0d0, mu, dmu, Ce) ! below
    else ! on given k-point
       ! Get mu:
       call Electron_Fixed_Te(Ei, Ntot, mu, Te) ! below
       ! Get mu0:
-      call Electron_Fixed_Te(Ei, Ntot, mu0, Te+dTe) ! below
-      dmu = (mu0 - mu)/dTe    ! (d mu/ d Te)
+      !call Electron_Fixed_Te(Ei, Ntot, mu0, Te+dTe) ! below
+      !dmu = (mu0 - mu)/dTe    ! (d mu/ d Te)
+      ! Get mu0, mu1, central difference around Te:
+      call Electron_Fixed_Te(Ei, Ntot, mu0, Te+dTe/2.0d0) ! below
+      call Electron_Fixed_Te(Ei, Ntot, mu1, max(Te-dTe/2.0d0, 1.0d-6)) ! below
+      dmu = (mu0 - mu1)/(Te + dTe/2.0d0 - max(Te-dTe/2.0d0, 1.0d-6))    ! (d mu/ d Te)
    endif
 
-   ! Get Ce in arb.units:
-   call Get_Ce(Ei, Te+dTe/2.0d0, mu, dmu, Ce) ! below
+   ! Get Ce in arb.units (at Te, with mu(Te)):
+   !call Get_Ce(Ei, Te+dTe/2.0d0, mu, dmu, Ce) ! below
+   call Get_Ce(Ei, Te, mu, dmu, Ce) ! below
 
    coef = 1.0d30*g_e/g_kb  ! [eV/A^3] -> [J/m^3/K]
 
@@ -3465,8 +3539,12 @@ subroutine Electron_Fixed_Etot_1(wrD, Netot, Eetot, mu, Te)
       goto 437 ! just try it over again if it didn't work well the first time...
    endif
 !    if (countr .GE. 100) pause 'PAUSE HERE'
-   !FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
 
+
+   ! Consistent (mu, Te) pair, as in Electron_Fixed_Etot_3:
+   call Electron_Fixed_Te(wrD, Netot, mu, Te) ! below
+
+   !FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
 end subroutine Electron_Fixed_Etot_1
 
 
@@ -3505,7 +3583,9 @@ subroutine Electron_Fixed_Etot_3(wrD, Netot, Eetot, mu, Te)
 
    Ecur = -1d12
    che1 = (Ecur-Eetot)  ! checker for finding the crossing point
-   do while ((ABS((Ecur - Eetot)/MAX(ABS(Ecur),ABS(Eetot),1d-9)) .GT. 1d-9) .AND. (ABS((Te - Telast)/MAX(Te,Telast,1d-12)) .GT. 1d-12)) ! main while
+   !do while ((ABS((Ecur - Eetot)/MAX(ABS(Ecur),ABS(Eetot),1d-9)) .GT. 1d-9) .AND. (ABS((Te - Telast)/MAX(Te,Telast,1d-12)) .GT. 1d-12))
+   do while ((ABS((Ecur - Eetot)/MAX(ABS(Ecur),ABS(Eetot),1d-9)) .GT. 1d-12) .AND. (ABS((Te - Telast)/MAX(Te,Telast,1d-12)) .GT. 1d-12))
+
 !       write(*,'(a,f,f,f,f)') 'T:', Ecur, Eetot, Te, muN
       Te = (Telast+Telast2)/2.0d0 ! [eV]
       if (ABS((Te - Telast)/MAX(Te,Telast,1d-12)) .LT. 1d-12) exit
@@ -3519,7 +3599,8 @@ subroutine Electron_Fixed_Etot_3(wrD, Netot, Eetot, mu, Te)
       !print*, 'muN=', muN, Telast, Telast2, Ecur, Eetot
 
       ! if they are, we can stop the calculations:
-      if (ABS((Ecur - Eetot)/MAX(ABS(Ecur),ABS(Eetot),1d-9)) .LT. 1d-9) exit
+      !if (ABS((Ecur - Eetot)/MAX(ABS(Ecur),ABS(Eetot),1d-9)) .LT. 1d-9) exit
+      if (ABS((Ecur - Eetot)/MAX(ABS(Ecur),ABS(Eetot),1d-9)) .LT. 1d-12) exit
 
       ! Otherwise, we have to continue for a new temperature:
       che2 = (Ecur-Eetot)  ! checker for finding the crossing point
@@ -3549,6 +3630,10 @@ subroutine Electron_Fixed_Etot_3(wrD, Netot, Eetot, mu, Te)
       Te = Te + 2.0d0*dT/g_kb
       goto 438 ! just try it over again if it didn't work well the first time...
    endif
+
+   ! The loop above leaves in mu the chemical potential of the PREVIOUS bisection
+   ! iterate. Recompute mu for the returned Te, so that the electron number is conserved:
+   call Electron_Fixed_Te(wrD, Netot, mu, Te) ! below
 end subroutine Electron_Fixed_Etot_3
 
 
