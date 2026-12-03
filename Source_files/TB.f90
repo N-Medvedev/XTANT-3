@@ -1980,7 +1980,7 @@ subroutine get_Mulliken_each_atom(Mulliken_model, Scell, matter, numpar, forced_
    select case (numpar%V_scaling)
    case default   ! global scaling, no need in the density matrix
       do_local_scaling = .false.
-   case (1) ! local scalingm requires density matrix
+   case (1) ! local scaling requires density matrix
       do_local_scaling = .true.
    endselect
 
@@ -4825,7 +4825,7 @@ subroutine get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep_out, 
          !print*, 'Configurational temperature calculations are not implemented for Fu: Attractive'
       type is (TB_H_NRL)  ! TB parametrization accroding to NRL
          ! Construct array of functions Vs and dVs for all pairs of atoms to use for forces:
-         if (numpar%scc) print*, 'Configurational temperature with SCC: charge-response terms are not included (approximate)'
+         !if (numpar%scc) print*, 'Configurational temperature with SCC: charge-response terms are not included (approximate)'
 
          ! Radial functions and their first and second derivatives for all pairs of atoms:
          call Construct_Vij_NRL(numpar, ARRAY, Scell, 1, M_Vij, M_dVij, M_SVij, M_dSVij)   ! module "TB_NRL"
@@ -4846,7 +4846,7 @@ subroutine get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep_out, 
 
       type is (TB_H_DFTB)  ! TB parametrization accroding to DFTB
          ! Construct array of functions Vs and dVs for all pairs of atoms to use for forces:
-         if (numpar%scc) print*, 'Configurational temperature with SCC: charge-response terms are not included (approximate)'
+         !if (numpar%scc) print*, 'Configurational temperature with SCC: charge-response terms are not included (approximate)'
          ! Radial functions and their first and second derivatives for all pairs of atoms:
          call Construct_Vij_DFTB(numpar, ARRAY, Scell, 1, M_Vij, M_dVij, M_SVij, M_dSVij)  ! module "TB_DFTB"
          call Construct_d2Vij_DFTB(numpar, ARRAY, Scell, 1, M_d2Vij, M_d2SVij)             ! module "TB_DFTB"

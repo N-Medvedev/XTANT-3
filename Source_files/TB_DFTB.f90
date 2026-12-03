@@ -2435,6 +2435,60 @@ end subroutine Construct_d2Vij_DFTB
 !--------------------------------------------------------------------------------------------
 ! 2. Derivatives of the Slater-Koster block (by a path parameter t)
 !--------------------------------------------------------------------------------------------
+
+subroutine d1_Hamilton_one_DFTB(basis_ind, Scell, NSC, i, j, atom_2, dH, dS, M_Vij, M_dVij, M_lmn, M_SVij, M_dSVij)
+   ! First derivatives BY r of the block of the pair (i,j) with respect to the coordinate of atom i (kappa=+1);
+   ! for atom j the derivatives are the negative of these. One d_KS call per direction (no stencil needed).
+   integer, intent(in) :: basis_ind, NSC, i, j, atom_2
+   type(Super_cell), dimension(:), intent(in) :: Scell
+   real(8), dimension(:,:,:), intent(out) :: dH, dS   ! (3,n_orb,n_orb)
+   real(8), dimension(:,:,:), intent(in) :: M_Vij, M_dVij, M_lmn, M_SVij, M_dSVij
+   !--------------------------------
+   integer :: al, a, n_overlap, n_orb
+   real(8) :: u(3), r, dr, du(3)
+   real(8), dimension(:), allocatable :: V12, V21, S12, S21, pV12, pV21, pS12, pS21
+   real(8), dimension(:,:), allocatable :: dH1, dS1
+
+   dH = 0.0d0
+   dS = 0.0d0
+   if (i == j) return
+   n_overlap = identify_DFTB_basis_size(basis_ind)
+   n_orb = identify_DFTB_orbitals_per_atom(basis_ind)
+   allocate(V12(n_overlap), V21(n_overlap), S12(n_overlap), S21(n_overlap))
+   allocate(pV12(n_overlap), pV21(n_overlap), pS12(n_overlap), pS21(n_overlap))
+   allocate(dH1(n_orb,n_orb), dS1(n_orb,n_orb))
+
+   r = Scell(NSC)%Near_neighbor_dist(i,atom_2,4)
+   u(1) = Scell(NSC)%Near_neighbor_dist(i,atom_2,1)/r
+   u(2) = Scell(NSC)%Near_neighbor_dist(i,atom_2,2)/r
+   u(3) = Scell(NSC)%Near_neighbor_dist(i,atom_2,3)/r
+   V21 = M_Vij(i,j,:)     ! same assignment as in d_Hamilton_one_DFTB / d2_Hamilton_one_DFTB
+   V12 = M_Vij(j,i,:)
+   S21 = M_SVij(i,j,:)
+   S12 = M_SVij(j,i,:)
+   do al = 1, 3
+      dr = u(al)
+      do a = 1, 3
+         if (a == al) then
+            du(a) = (1.0d0 - u(a)*u(al))/r
+         else
+            du(a) = (-u(a)*u(al))/r
+         endif
+      enddo
+      pV21 = M_dVij(i,j,:)*dr
+      pV12 = M_dVij(j,i,:)*dr
+      pS21 = M_dSVij(i,j,:)*dr
+      pS12 = M_dSVij(j,i,:)*dr
+      call d_KS_block_DFTB(basis_ind, V12, V21, pV12, pV21, M_lmn(1,i,j), M_lmn(2,i,j), M_lmn(3,i,j), du(1), du(2), du(3), dH1)
+      call d_KS_block_DFTB(basis_ind, S12, S21, pS12, pS21, M_lmn(1,i,j), M_lmn(2,i,j), M_lmn(3,i,j), du(1), du(2), du(3), dS1)
+      dH(al,:,:) = dH1(:,:)
+      dS(al,:,:) = dS1(:,:)
+   enddo
+   deallocate(V12, V21, S12, S21, pV12, pV21, pS12, pS21, dH1, dS1)
+end subroutine d1_Hamilton_one_DFTB
+
+
+
 subroutine d_KS_block_DFTB(basis_ind, V12, V21, dV12, dV21, l, m, n, dl, dm, dn, dts)
    ! first derivative of the block along a path; dV12, dV21, dl, dm, dn are the derivatives along the path
    integer, intent(in) :: basis_ind
@@ -2620,7 +2674,97 @@ subroutine dHij_r_one_atom_DFTB(k, numpar, Scell, NSC, Aij, Aij_x_Ei, M_Vij, M_d
 end subroutine dHij_r_one_atom_DFTB
 
 
+subroutine dHij_r_one_pair_DFTB(numpar, Scell, NSC, i, j, atom_2, Aij, Aij_x_Ei, M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn, c1, c2)
+   type(Numerics_param), intent(in) :: numpar
+   type(Super_cell), dimension(:), intent(in) :: Scell
+   integer, intent(in) :: NSC, i, j, atom_2
+   real(8), dimension(:,:), intent(in) :: Aij, Aij_x_Ei
+   real(8), dimension(:,:,:), intent(in) :: M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn
+   real(8), dimension(3), intent(out) :: c1, c2   ! contributions to F and dF of atom i (atom j: -c1 and +c2)
+   !---------------------------------
+   integer :: n_orb, a, b, i4, j4
+   real(8), dimension(:,:,:), allocatable :: dH, d2H, dS, d2S
+
+   n_orb = identify_DFTB_orbitals_per_atom(numpar%basis_size_ind)
+   allocate(dH(3,n_orb,n_orb), d2H(3,n_orb,n_orb), dS(3,n_orb,n_orb), d2S(3,n_orb,n_orb))
+   call d2_Hamilton_one_DFTB(numpar%basis_size_ind, i, Scell, NSC, i, j, atom_2, dH, d2H, dS, d2S, &    ! k = i: kappa = +1
+                             M_Vij, M_dVij, M_d2Vij, M_lmn, M_SVij, M_dSVij, M_d2SVij)
+   i4 = (i-1)*n_orb
+   j4 = (j-1)*n_orb
+   c1 = 0.0d0
+   c2 = 0.0d0
+   do b = 1, n_orb
+      do a = 1, n_orb
+         ! blocks (i,j) and (j,i) contribute equally (symmetric matrices): factor 2
+         c1(:) = c1(:) + 2.0d0*(dH(:,a,b)*Aij(i4+a,j4+b)  - dS(:,a,b)*Aij_x_Ei(i4+a,j4+b))
+         c2(:) = c2(:) + 2.0d0*(d2H(:,a,b)*Aij(i4+a,j4+b) - d2S(:,a,b)*Aij_x_Ei(i4+a,j4+b))
+      enddo
+   enddo
+   deallocate(dH, d2H, dS, d2S)
+end subroutine dHij_r_one_pair_DFTB
+
+
 subroutine dHij_r_DFTB(numpar, Scell, NSC, Aij, Aij_x_Ei, M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn, F, dF)
+   type(Numerics_param), intent(inout) :: numpar
+   type(Super_cell), dimension(:), intent(inout) :: Scell
+   integer, intent(in) :: NSC
+   real(8), dimension(:,:), intent(in) :: Aij, Aij_x_Ei   ! sum_k f_k c_i c_j  and  sum_k f_k E_k c_i c_j
+   real(8), dimension(:,:,:), intent(in) :: M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn
+   real(8), dimension(:,:), allocatable, intent(inout) :: F, dF   ! [eV/A], [eV/A^2], shape (3,Nat)
+   !---------------------------------
+   integer :: nat, p, npair, i, j
+   integer, dimension(:), allocatable :: pair_i, pair_j, pair_a2
+   real(8), dimension(3) :: c1, c2
+   integer :: N_incr, Nstart, Nend
+   character(100) :: error_part
+
+   nat = size(Scell(NSC)%MDatoms)
+   if (allocated(F)) then
+      if (any(shape(F) /= (/3,nat/))) deallocate(F)
+   endif
+   if (allocated(dF)) then
+      if (any(shape(dF) /= (/3,nat/))) deallocate(dF)
+   endif
+   if (.not.allocated(F)) allocate(F(3,nat))
+   if (.not.allocated(dF)) allocate(dF(3,nat))
+   F = 0.0d0
+   dF = 0.0d0
+   call build_pair_list_DFTB(Scell, NSC, npair, pair_i, pair_j, pair_a2)
+
+#ifdef MPI_USED
+   N_incr = numpar%MPI_param%size_of_cluster
+   Nstart = 1 + numpar%MPI_param%process_rank
+   Nend = npair
+   do p = Nstart, Nend, N_incr
+      i = pair_i(p)
+      j = pair_j(p)
+      call dHij_r_one_pair_DFTB(numpar, Scell, NSC, i, j, pair_a2(p), Aij, Aij_x_Ei, M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn, c1, c2)
+      F(:,i)  = F(:,i)  + c1
+      F(:,j)  = F(:,j)  - c1
+      dF(:,i) = dF(:,i) + c2
+      dF(:,j) = dF(:,j) + c2
+   enddo
+   error_part = 'Error in dHij_r_DFTB:'
+   call do_MPI_Allreduce(numpar%MPI_param, trim(adjustl(error_part))//'F', F)
+   call do_MPI_Allreduce(numpar%MPI_param, trim(adjustl(error_part))//'dF', dF)
+#else
+   !$omp parallel do private(p, i, j, c1, c2) reduction(+:F, dF)
+   do p = 1, npair
+      i = pair_i(p)
+      j = pair_j(p)
+      call dHij_r_one_pair_DFTB(numpar, Scell, NSC, i, j, pair_a2(p), Aij, Aij_x_Ei, M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn, c1, c2)
+      F(:,i)  = F(:,i)  + c1
+      F(:,j)  = F(:,j)  - c1
+      dF(:,i) = dF(:,i) + c2
+      dF(:,j) = dF(:,j) + c2
+   enddo
+   !$omp end parallel do
+#endif
+   deallocate(pair_i, pair_j, pair_a2)
+end subroutine dHij_r_DFTB
+
+
+subroutine dHij_r_DFTB_OLD(numpar, Scell, NSC, Aij, Aij_x_Ei, M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn, F, dF)
    ! Attractive (band-structure) part: F = dE/dr, dF = d2E/dr2 (diagonal, per Cartesian component), at fixed density matrices
    type(Numerics_param), intent(inout) :: numpar
    type(Super_cell), dimension(:), intent(inout) :: Scell
@@ -2662,7 +2806,7 @@ subroutine dHij_r_DFTB(numpar, Scell, NSC, Aij, Aij_x_Ei, M_Vij, M_dVij, M_d2Vij
    enddo
    !$omp end parallel do
 #endif
-end subroutine dHij_r_DFTB
+end subroutine dHij_r_DFTB_OLD
 
 
 !--------------------------------------------------------------------------------------------
@@ -2672,7 +2816,219 @@ end subroutine dHij_r_DFTB
 !   with  eps_n' = H'_nn - eps_n S'_nn,  X'_mn = c_m^T X' c_n,  A = sum f c c^T,  AE = sum f eps c c^T.
 !   Checked numerically with random smooth H(x), S(x): frozen + response = exact to 3e-6 (finite differences).
 !   Not included: SCC charge response (numpar%scc), and the particle-number (mu) response for Fermi-following occupations.
+!--------------------------------------------------------------------------------------------
+! Electronic response: occupied columns only, one dgemm per direction, first-derivative blocks computed once per pair
+!   R_al = sum_n f_n [ -2 eps_n' S'_nn + 2 sum_{m/=n} X_mn^2/(eps_n - eps_m) ],   X_mn = c_m^T (H' - eps_n S') c_n,
+!   eps_n' = X_nn,  S'_nn = c_n^T S' c_n      (formula unchanged, validated before)
+!--------------------------------------------------------------------------------------------
 subroutine dHij_r_response_DFTB(numpar, Scell, NSC, M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn, dFresp, &
+                                fermi_following, Te)
+   type(Numerics_param), intent(inout) :: numpar
+   type(Super_cell), dimension(:), intent(inout) :: Scell
+   integer, intent(in) :: NSC
+   real(8), dimension(:,:,:), intent(in) :: M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn   ! (M_d2* not needed any more)
+   real(8), dimension(:,:), allocatable, intent(inout) :: dFresp   ! (3,Nat) response part of d2E/dr2 [eV/A^2]
+   logical, intent(in), optional :: fermi_following   ! (do not use together with Eq.(15) of Medvedev & Volkov: double counting)
+   real(8), intent(in), optional :: Te                ! [eV]
+   !---------------------------------------------
+   integer :: nat, n_orb, Nsiz, nocc, k, al, i, j, a, b, m, n, nn, p, q, npair, n_I, nI4, ia, ib, other, ntot
+   integer, dimension(:), allocatable :: occ, iat, Idx, posI, pair_i, pair_j, pair_a2, pstart, plist, pfill
+   real(8), dimension(:,:), allocatable :: invdE, CI, CIo, TH, TS, Y, X
+   real(8), dimension(:,:,:), allocatable :: dHII, dSII, dHp, dSp
+   real(8), dimension(:), allocatable :: eps1, SVnn
+   real(8), parameter :: tol = 1.0d-8, fe_min = 1.0d-14
+   real(8) :: dE, Te_use, R, dfe, sgn
+   logical :: use_f
+   integer :: N_incr, Nstart, Nend
+   character(100) :: error_part
+
+   nat = size(Scell(NSC)%MDatoms)
+   n_orb = identify_DFTB_orbitals_per_atom(numpar%basis_size_ind)
+   Nsiz = size(Scell(NSC)%Ha,1)
+   if (allocated(dFresp)) deallocate(dFresp)
+   allocate(dFresp(3,nat), source = 0.0d0)
+   use_f = .false.
+   Te_use = 0.0d0
+   if (present(fermi_following)) use_f = fermi_following
+   if (present(Te)) Te_use = Te
+   if (use_f .and. (Te_use <= 0.0d0)) use_f = .false.
+
+   ! occupied (populated) levels and the denominators 1/(eps_n - eps_m) for those columns only:
+   nocc = count(Scell(NSC)%fe(1:Nsiz) >= fe_min)
+   if (nocc == 0) return
+   allocate(occ(nocc))
+   nn = 0
+   do n = 1, Nsiz
+      if (Scell(NSC)%fe(n) >= fe_min) then
+         nn = nn + 1
+         occ(nn) = n
+      endif
+   enddo
+   allocate(invdE(Nsiz,nocc))
+   do nn = 1, nocc
+      n = occ(nn)
+      do m = 1, Nsiz
+         dE = Scell(NSC)%Ei(n) - Scell(NSC)%Ei(m)
+         if (abs(dE) > tol) then
+            invdE(m,nn) = 1.0d0/dE
+         else
+            invdE(m,nn) = 0.0d0
+         endif
+      enddo
+   enddo
+
+   ! first-derivative blocks of every pair, computed ONCE (kappa=+1: derivative with respect to the coordinate of atom i of the pair):
+   call build_pair_list_DFTB(Scell, NSC, npair, pair_i, pair_j, pair_a2)
+   allocate(dHp(3*n_orb*n_orb,1,npair), dSp(3*n_orb*n_orb,1,npair))
+   !$omp parallel do private(p)
+   do p = 1, npair
+      call pair_blocks_flat(p)
+   enddo
+   !$omp end parallel do
+
+   ! pairs of every atom (CSR); entry +p: atom is the first member of pair p (sign +), -p: second member (sign -)
+   allocate(pstart(nat+1), pfill(nat), source = 0)
+   do p = 1, npair
+      pfill(pair_i(p)) = pfill(pair_i(p)) + 1
+      pfill(pair_j(p)) = pfill(pair_j(p)) + 1
+   enddo
+   pstart(1) = 1
+   do i = 1, nat
+      pstart(i+1) = pstart(i) + pfill(i)
+   enddo
+   ntot = pstart(nat+1) - 1
+   allocate(plist(max(ntot,1)))
+   pfill = 0
+   do p = 1, npair
+      i = pair_i(p)
+      j = pair_j(p)
+      plist(pstart(i) + pfill(i)) = p
+      pfill(i) = pfill(i) + 1
+      plist(pstart(j) + pfill(j)) = -p
+      pfill(j) = pfill(j) + 1
+   enddo
+
+   allocate(iat(nat), posI(nat), source = 0)
+   allocate(X(Nsiz,nocc), eps1(nocc), SVnn(nocc))
+
+#ifdef MPI_USED
+   N_incr = numpar%MPI_param%size_of_cluster
+   Nstart = 1 + numpar%MPI_param%process_rank
+   Nend = nat
+#else
+   N_incr = 1
+   Nstart = 1
+   Nend = nat
+#endif
+
+   ATOMS:do k = Nstart, Nend, N_incr
+      ! atoms whose orbitals are affected: atom k and its partners
+      n_I = 1
+      iat(1) = k
+      posI(k) = 1
+      do q = pstart(k), pstart(k+1)-1
+         p = abs(plist(q))
+         other = pair_j(p)
+         if (plist(q) < 0) other = pair_i(p)
+         if (posI(other) == 0) then
+            n_I = n_I + 1
+            iat(n_I) = other
+            posI(other) = n_I
+         endif
+      enddo
+      nI4 = n_I*n_orb
+      allocate(Idx(nI4), CI(nI4,Nsiz), CIo(nI4,nocc), TH(nI4,nocc), TS(nI4,nocc), Y(nI4,nocc))
+      allocate(dHII(nI4,nI4,3), dSII(nI4,nI4,3), source = 0.0d0)
+      do i = 1, n_I
+         do a = 1, n_orb
+            Idx((i-1)*n_orb + a) = (iat(i)-1)*n_orb + a
+         enddo
+      enddo
+      do a = 1, nI4
+         CI(a,:) = Scell(NSC)%Ha(Idx(a),:)     ! eigenvectors: columns = states
+      enddo
+      do nn = 1, nocc
+         CIo(:,nn) = CI(:,occ(nn))
+      enddo
+
+      ! symmetric derivative matrices on the affected orbitals (blocks (i,j) and (j,i)):
+      do q = pstart(k), pstart(k+1)-1
+         p = abs(plist(q))
+         sgn = 1.0d0
+         if (plist(q) < 0) sgn = -1.0d0       ! atom k is the second member: derivative has the opposite sign
+         ia = (posI(pair_i(p))-1)*n_orb
+         ib = (posI(pair_j(p))-1)*n_orb
+         call add_pair_to_dII(p, sgn, ia, ib)
+      enddo
+
+      do al = 1, 3
+         call dgemm('N', 'N', nI4, nocc, nI4, 1.0d0, dHII(:,:,al), nI4, CIo, nI4, 0.0d0, TH, nI4)   ! dH C_occ
+         call dgemm('N', 'N', nI4, nocc, nI4, 1.0d0, dSII(:,:,al), nI4, CIo, nI4, 0.0d0, TS, nI4)   ! dS C_occ
+         do nn = 1, nocc
+            n = occ(nn)
+            SVnn(nn) = SUM(CIo(:,nn)*TS(:,nn))                                  ! S'_nn
+            eps1(nn) = SUM(CIo(:,nn)*TH(:,nn)) - Scell(NSC)%Ei(n)*SVnn(nn)      ! d eps_n / dr
+            Y(:,nn) = TH(:,nn) - Scell(NSC)%Ei(n)*TS(:,nn)                      ! (dH - eps_n dS) c_n  restricted to the affected orbitals
+         enddo
+         call dgemm('T', 'N', Nsiz, nocc, nI4, 1.0d0, CI, nI4, Y, nI4, 0.0d0, X, Nsiz)               ! X(m,n) = c_m^T (dH - eps_n dS) c_n
+         R = 0.0d0
+         do nn = 1, nocc
+            n = occ(nn)
+            R = R + Scell(NSC)%fe(n)*( -2.0d0*eps1(nn)*SVnn(nn) + 2.0d0*SUM(X(:,nn)*X(:,nn)*invdE(:,nn)) )
+            if (use_f) then   ! fe = 2*f_FD:  d fe/d eps = -fe*(1-fe/2)/Te
+               dfe = -Scell(NSC)%fe(n)*(1.0d0 - 0.5d0*Scell(NSC)%fe(n))/Te_use
+               R = R + dfe*eps1(nn)*eps1(nn)
+            endif
+         enddo
+         dFresp(al,k) = R
+      enddo ! al
+
+      do i = 1, n_I
+         posI(iat(i)) = 0
+      enddo
+      deallocate(Idx, CI, CIo, TH, TS, Y, dHII, dSII)
+   enddo ATOMS
+
+#ifdef MPI_USED
+   error_part = 'Error in dHij_r_response_DFTB:'
+   call do_MPI_Allreduce(numpar%MPI_param, trim(adjustl(error_part))//'dFresp', dFresp)
+#endif
+   deallocate(occ, invdE, dHp, dSp, pair_i, pair_j, pair_a2, pstart, pfill, plist, iat, posI, X, eps1, SVnn)
+
+contains
+
+   subroutine pair_blocks_flat(p)
+      ! stores dH, dS of pair p as flat vectors (3*n_orb*n_orb) to keep the arrays rank-3
+      integer, intent(in) :: p
+      real(8), dimension(:,:,:), allocatable :: dH, dS
+      allocate(dH(3,n_orb,n_orb), dS(3,n_orb,n_orb))
+      call d1_Hamilton_one_DFTB(numpar%basis_size_ind, Scell, NSC, pair_i(p), pair_j(p), pair_a2(p), dH, dS, &
+                                M_Vij, M_dVij, M_lmn, M_SVij, M_dSVij)
+      dHp(:,1,p) = reshape(dH, (/ 3*n_orb*n_orb /))
+      dSp(:,1,p) = reshape(dS, (/ 3*n_orb*n_orb /))
+      deallocate(dH, dS)
+   end subroutine pair_blocks_flat
+
+   subroutine add_pair_to_dII(p, sgn, ia, ib)
+      integer, intent(in) :: p, ia, ib
+      real(8), intent(in) :: sgn
+      real(8), dimension(3,n_orb,n_orb) :: dH, dS
+      integer :: a, b
+      dH = reshape(dHp(:,1,p), (/ 3, n_orb, n_orb /))
+      dS = reshape(dSp(:,1,p), (/ 3, n_orb, n_orb /))
+      do b = 1, n_orb
+         do a = 1, n_orb
+            dHII(ia+a, ib+b, :) = sgn*dH(:,a,b)
+            dHII(ib+b, ia+a, :) = sgn*dH(:,a,b)
+            dSII(ia+a, ib+b, :) = sgn*dS(:,a,b)
+            dSII(ib+b, ia+a, :) = sgn*dS(:,a,b)
+         enddo
+      enddo
+   end subroutine add_pair_to_dII
+end subroutine dHij_r_response_DFTB
+
+
+subroutine dHij_r_response_DFTB_OLD(numpar, Scell, NSC, M_Vij, M_dVij, M_d2Vij, M_SVij, M_dSVij, M_d2SVij, M_lmn, dFresp, &
                                 fermi_following, Te)
    type(Numerics_param), intent(inout) :: numpar
    type(Super_cell), dimension(:), intent(inout) :: Scell
@@ -2819,7 +3175,7 @@ subroutine dHij_r_response_DFTB(numpar, Scell, NSC, M_Vij, M_dVij, M_d2Vij, M_SV
    call do_MPI_Allreduce(numpar%MPI_param, trim(adjustl(error_part))//'dFresp', dFresp)
 #endif
    deallocate(invdE, HV, SV, eps1, X, dH, d2H, dS, d2S, iat, posI)
-end subroutine dHij_r_response_DFTB
+end subroutine dHij_r_response_DFTB_OLD
 
 
 !--------------------------------------------------------------------------------------------
@@ -2954,6 +3310,41 @@ subroutine dE2rep_one_atom_DFTB(ian, TB_Repuls, Scell, NSC, Fk, dFk)
    Fk = 0.5d0*Fk     ! factor 0.5 to compensate for double-counting
    dFk = 0.5d0*dFk
 end subroutine dE2rep_one_atom_DFTB
+
+
+
+subroutine build_pair_list_DFTB(Scell, NSC, npair, pair_i, pair_j, pair_a2)
+   ! list of all pairs (i<j) of the neighbour lists: pair p = (pair_i(p), pair_j(p)), entry pair_a2(p) in the list of atom pair_i(p)
+   type(Super_cell), dimension(:), intent(in) :: Scell
+   integer, intent(in) :: NSC
+   integer, intent(out) :: npair
+   integer, dimension(:), allocatable, intent(out) :: pair_i, pair_j, pair_a2
+   integer :: nat, i, j, m, atom_2, p
+
+   nat = size(Scell(NSC)%MDatoms)
+   npair = 0
+   do i = 1, nat
+      m = Scell(NSC)%Near_neighbor_size(i)
+      do atom_2 = 1, m
+         j = Scell(NSC)%Near_neighbor_list(i,atom_2)
+         if (j > i) npair = npair + 1
+      enddo
+   enddo
+   allocate(pair_i(npair), pair_j(npair), pair_a2(npair))
+   p = 0
+   do i = 1, nat
+      m = Scell(NSC)%Near_neighbor_size(i)
+      do atom_2 = 1, m
+         j = Scell(NSC)%Near_neighbor_list(i,atom_2)
+         if (j > i) then
+            p = p + 1
+            pair_i(p) = i
+            pair_j(p) = j
+            pair_a2(p) = atom_2
+         endif
+      enddo
+   enddo
+end subroutine build_pair_list_DFTB
 
 
 

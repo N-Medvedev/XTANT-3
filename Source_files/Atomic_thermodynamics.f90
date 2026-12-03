@@ -260,11 +260,15 @@ subroutine get_atomic_distribution(numpar, Scell, NSC, matter, Emax_in, dE_in)
       ! Get partial temperatures along X, Y, Z:
       call partial_temperatures(Scell(NSC), matter, numpar)   ! module "Atomic_thermodynamics"
 
-      ! Get force-velocioty correlator:
-      Scell(NSC)%Fv = force_velocity_correlator(Scell(NSC), matter)  ! below
+   endif
 
+
+   ! Get force-velocioty correlator:
+   if (numpar%print_Fv .or. numpar%print_Ta) then
+      Scell(NSC)%Fv = force_velocity_correlator(Scell(NSC), matter)  ! below
       !print*, 'Fv:', Scell(NSC)%Ta_var(1), Scell(NSC)%Ta_var(6), Scell(NSC)%Fv
    endif
+
 
    if (numpar%MPI_param%process_rank == 0) then
       if (numpar%verbose) print*, 'get_atomic_distribution done succesfully'
@@ -489,11 +493,22 @@ subroutine get_fragments_data(Scell, NSC, numpar, matter)
    integer :: i, Nsiz
    !logical, dimension(size(Scell(NSC)%MDAtoms)) :: fragment_mask
    logical, dimension(:), allocatable :: fragment_mask
-   logical :: needs_allocation
+   logical :: needs_allocation, do_fragments
 
-
+   !------------------
    ! Check if fragment analysis is required:
-   if (.not.numpar%print_fragments) return
+   do_fragments = .false. ! to start with
+   if (numpar%print_fragments) then ! if it's explicitly required
+      do_fragments = .true.
+   endif
+   ! If it's needed for calculation of coupling:
+   select case (numpar%ind_at_distr) ! scheme of atomic energy distribution to use
+   case (2) ! local distribution: energy transfer to individual atoms
+      do_fragments = .true.
+   end select
+   ! Check conditions:
+   if (.not.do_fragments) return ! If there is no reason to continue
+   !------------------
 
 
    allocate(fragment_mask(size(Scell(NSC)%MDAtoms)))

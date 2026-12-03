@@ -45,22 +45,27 @@ m_DFTB_norep_directory, read_skf_file_no_rep
  contains
 
 
-subroutine read_skf_file(FN, TB_Hamil, TB_Rep, ToA, error_message, rep_pot)
+subroutine read_skf_file(FN, TB_Hamil, TB_Rep, ToA, NVB, error_message, rep_pot)
    integer, intent(in) :: FN    ! skf file to read from (must be already opened)
    type(TB_H_DFTB), intent(inout) :: TB_Hamil    ! Hamiltonian and Overlap data
    type(TB_Rep_DFTB), intent(inout) :: TB_Rep   ! repulsive potential
    integer, intent(in) :: ToA    ! types of atoms (0=the same or 1=different)
+   real(8), intent(inout) :: NVB    ! number of valence electrons
    character(100), intent(inout) :: error_message
    logical, intent(in), optional :: rep_pot   ! flag for no repulsion file
    !-----------------------
    real(8) :: dr, temp_r, rd_param(20), temp2, temp3, temp4, temp8
+   real(8) :: fs, fp, fd
    integer :: Reason, count_lines, Ngrid, i, temp_i, N_basis, requested_ToP
    logical :: read_well, rep_present, has_polynomial
 
    character(100) :: temp_ch
    error_message = ''   ! no error at the start
-   N_basis = 10 ! number of overlap functions for sp3d5
-   count_lines = 0
+   N_basis = 10   ! number of overlap functions for sp3d5
+   count_lines = 0      ! to start with
+   fs = 0.0d0     ! to start with
+   fp = 0.0d0     ! to start with
+   fd = 0.0d0     ! to start with
 
    requested_ToP = TB_Rep%ToP
    if (requested_ToP /= 0 .and. requested_ToP /= 1) then
@@ -112,8 +117,9 @@ subroutine read_skf_file(FN, TB_Hamil, TB_Rep, ToA, error_message, rep_pot)
    
    ! Read on-site energies:
    if (ToA == 0) then   ! the same element, on-site energies:
-      read(FN,*,IOSTAT=Reason) TB_Hamil%Ed, TB_Hamil%Ep, TB_Hamil%Es, temp_r, &
-                               TB_Hamil%Ud, TB_Hamil%Up, TB_Hamil%Us  ! [a.u.] on-site energies; Hubbard coefficients
+      read(FN,*,IOSTAT=Reason) TB_Hamil%Ed, TB_Hamil%Ep, TB_Hamil%Es, temp_r, &     ! [a.u.] on-site energies;
+                               TB_Hamil%Ud, TB_Hamil%Up, TB_Hamil%Us, &             ! Hubbard coefficients
+                               fd, fp, fs                                           ! electron populations
       call read_file(Reason, count_lines, read_well, error_message)   ! module "Dealing_with_files"
       if (.not.read_well) goto 2012 ! exit
       TB_Hamil%Ed = TB_Hamil%Ed * g_au2ev  ! [Hartree] -> [eV]
@@ -122,6 +128,9 @@ subroutine read_skf_file(FN, TB_Hamil, TB_Rep, ToA, error_message, rep_pot)
       TB_Hamil%Ud = TB_Hamil%Ud * g_au2ev  ! [Hartree] -> [eV]
       TB_Hamil%Up = TB_Hamil%Up * g_au2ev  ! [Hartree] -> [eV]
       TB_Hamil%Us = TB_Hamil%Us * g_au2ev  ! [Hartree] -> [eV]
+
+      NVB = fd + fp + fs      ! total number of valence electrons included in parameterization
+
    else ! no on-site energies for non-like elements
       TB_Hamil%Ed = 0.0d0
       TB_Hamil%Ep = 0.0d0
@@ -174,15 +183,17 @@ end subroutine read_skf_file
 
 
 
-subroutine read_skf_file_no_rep(FN, TB_Hamil, TB_Rep, ToA, error_message, rep_pot)
+subroutine read_skf_file_no_rep(FN, TB_Hamil, TB_Rep, ToA, NVB, error_message, rep_pot)
    integer, intent(in) :: FN    ! skf file to read from (must be already opened)
    type(TB_H_DFTB), intent(inout) :: TB_Hamil    ! Hamiltonian and Overlap data
    type(TB_Rep_DFTB_no), intent(inout) :: TB_Rep   ! repulsive potential
    integer, intent(in) :: ToA    ! types of atoms (0=the same or 1=different)
+   real(8), intent(inout) :: NVB    ! number of valence electrons
    character(100), intent(inout) :: error_message
    logical, intent(in), optional :: rep_pot   ! flag for no repulsion file
    !-----------------------
    real(8) :: dr, temp_r, rd_param(20), temp2, temp3, temp4, temp8
+   real(8) :: fd, fp, fs      ! electrons included in parameterization
    real(8), dimension(8) :: c   ! [eV] c2, . . . , c9 are the polynomial coefficients
    real(8) :: rcut  ! [A] cutoff radius of the repulsive interaction (can be zero, if the repulsive is described by splines)
    integer :: Reason, count_lines, Ngrid, i, temp_i, N_basis
@@ -223,8 +234,10 @@ subroutine read_skf_file_no_rep(FN, TB_Hamil, TB_Rep, ToA, error_message, rep_po
 
    ! Read on-site energies:
    if (ToA == 0) then   ! the same element, on-site energies:
-      read(FN,*,IOSTAT=Reason) TB_Hamil%Ed, TB_Hamil%Ep, TB_Hamil%Es, temp_r, &
-                               TB_Hamil%Ud, TB_Hamil%Up, TB_Hamil%Us  ! [a.u.] on-site energies; Hubbard coefficients
+      read(FN,*,IOSTAT=Reason) TB_Hamil%Ed, TB_Hamil%Ep, TB_Hamil%Es, temp_r, &     ! [a.u.] on-site energies
+                               TB_Hamil%Ud, TB_Hamil%Up, TB_Hamil%Us, &             ! Hubbard coefficients
+                               fd, fp, fs                                           ! electron populations
+
       call read_file(Reason, count_lines, read_well, error_message)   ! module "Dealing_with_files"
       if (.not.read_well) goto 2012 ! exit
       TB_Hamil%Ed = TB_Hamil%Ed * g_au2ev  ! [Hartree] -> [eV]
@@ -233,6 +246,7 @@ subroutine read_skf_file_no_rep(FN, TB_Hamil, TB_Rep, ToA, error_message, rep_po
       TB_Hamil%Ud = TB_Hamil%Ud * g_au2ev  ! [Hartree] -> [eV]
       TB_Hamil%Up = TB_Hamil%Up * g_au2ev  ! [Hartree] -> [eV]
       TB_Hamil%Us = TB_Hamil%Us * g_au2ev  ! [Hartree] -> [eV]
+      NVB = fd + fp + fs      ! total number of valence electrons included in parameterization
    else ! no on-site energies for non-like elements
       TB_Hamil%Ed = 0.0d0
       TB_Hamil%Ep = 0.0d0

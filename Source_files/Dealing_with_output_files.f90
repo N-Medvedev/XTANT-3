@@ -57,7 +57,7 @@ use MPI_subroutines, only : MPI_barrier_wrapper, broadcast_variable
 implicit none
 PRIVATE
 
-character(30), parameter :: m_XTANT_version = 'XTANT-3 (version 29.11.2026)'
+character(30), parameter :: m_XTANT_version = 'XTANT-3 (version 03.12.2026)'
 character(30), parameter :: m_Error_log_file = 'OUTPUT_Error_log.txt'
 
 !-------------------
@@ -707,7 +707,8 @@ subroutine convolve_output(Scell, numpar, matter)
          endif
 
 
-         if (numpar%print_Fv) then
+         !if (numpar%print_Fv) then
+         if (numpar%print_Fv .or. numpar%print_Ta) then
             File_name = trim(adjustl(file_path))//trim(adjustl(m_force_velocity_correlator))
             inquire(file=trim(adjustl(File_name)),exist=file_exist)
             if (file_exist) then
@@ -1467,7 +1468,8 @@ subroutine write_atomic_properties(time, Scell, NSC, matter, numpar) ! atomic pa
    endif
 
    ! <Force*velocity> correlator:
-   if (numpar%print_Fv) then
+   !if (numpar%print_Fv) then
+   if (numpar%print_Fv .or. numpar%print_Ta) then
       ! partial temperatures along X,Y,Z:
       write(numpar%FN_FV, '(2es25.16)') time, Scell(NSC)%Fv
    endif
@@ -2348,7 +2350,8 @@ subroutine close_output_files(Scell, numpar)
       close(numpar%FN_Ta_part)
    endif
 
-   if (numpar%print_Fv) then
+   !if (numpar%print_Fv) then
+   if (numpar%print_Fv .or. numpar%print_Ta) then
       close(numpar%FN_Fv)
    endif
 
@@ -2680,7 +2683,8 @@ subroutine create_output_files(Scell, matter, laser, numpar)
    endif
 
 
-   if (numpar%print_Fv) then
+   !if (numpar%print_Fv) then
+   if (numpar%print_Fv .or. numpar%print_Ta) then
       file_atomic_entropy = trim(adjustl(file_path))//trim(adjustl(m_force_velocity_correlator))
       open(NEWUNIT=FN, FILE = trim(adjustl(file_atomic_entropy)))
       numpar%FN_Fv = FN
@@ -4621,7 +4625,8 @@ subroutine Print_title(print_to, Scell, matter, laser, numpar, label_ind)
       optional_output = .true.   ! there is at least some optional output
    endif
 
-   if (numpar%print_Fv) then
+   !if (numpar%print_Fv) then
+   if (numpar%print_Fv .or. numpar%print_Ta) then
       write(print_to,'(a)') ' Atomic force*velocity correlator'
       optional_output = .true.   ! there is at least some optional output
    endif

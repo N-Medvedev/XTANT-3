@@ -377,11 +377,12 @@ subroutine Read_Input_Files(matter, numpar, laser, Scell, Err, Numb)
    integer, intent(in), optional :: Numb ! number of input files to use
    !-----------------------------
    type(User_overwrite_data) :: user_data
-   real(8) temp
-   integer FN, Reason, count_lines, N, i
+   real(8) :: temp
+   real(8), dimension(:), allocatable :: NVB
+   integer :: FN, Reason, count_lines, N, i, j
    logical :: file_exist, file_opened, read_well, new_format_exists
-   character(100) Error_descript, Folder_name, File_name, File_name_NEW
-   character(3) chnum
+   character(100) :: Error_descript, Folder_name, File_name, File_name_NEW
+   character(3) :: chnum
 
    !--------------------------------------------------------------------------
    ! In case the user didn't define something, the default values will be used
@@ -517,6 +518,13 @@ subroutine Read_Input_Files(matter, numpar, laser, Scell, Err, Numb)
       call read_atomic_parameters(matter, numpar, Err) ! below
       if (Err%Err) goto 3416  ! exit if something went wrong
 
+!       do j = 1, matter%N_KAO ! for all sorts of atoms
+!          print*, "matter%Atoms(j)%NVB #1", j, matter%Atoms(j)%NVB
+!       enddo
+
+      ! For testing number of valence electrons:
+      allocate(NVB(matter%N_KAO))
+
       if (numpar%user_defined_E_gap > -1.0d-14) then   ! user provided bandgap value, use it:
          !print*, trim(adjustl(numpar%At_base))
          select case (trim(adjustl(numpar%At_base)))
@@ -536,10 +544,22 @@ subroutine Read_Input_Files(matter, numpar, laser, Scell, Err, Numb)
       ! Read TB parameters:
       if (matter%cell_x*matter%cell_y*matter%cell_z .GT. 0) then
          call read_TB_parameters(matter, numpar, Scell(i)%TB_Repuls, Scell(i)%TB_Hamil, &
-                           Scell(i)%TB_Waals, Scell(i)%TB_Coul, Scell(i)%TB_Expwall, Err) ! below
+                           Scell(i)%TB_Waals, Scell(i)%TB_Coul, Scell(i)%TB_Expwall, NVB, Err) ! below
       else ! do only MC part
           ! Run it like XCASCADE (untested, may not work!)
       endif
+
+      !----------------
+      ! Check if number of electrons needs to be overwritten:
+      do j = 1, matter%N_KAO  ! for all sorts of atoms
+         if (NVB(j) > 0) then ! something was read from the data (skf file)
+            if (matter%Atoms(j)%NVB /= NVB(j)) then
+               call update_VB(matter, j, NVB(j), Scell(i)%E_gap)      ! below
+            endif
+         endif
+         !print*, "matter%Atoms(j)%NVB #2", j, matter%Atoms(j)%NVB
+      enddo
+
 
       ! Read atomic form factors from file:
       call get_atomic_form_factors(numpar, matter, Scell(i))    ! below
@@ -587,7 +607,218 @@ subroutine Read_Input_Files(matter, numpar, laser, Scell, Err, Numb)
    endif
 
 3416 continue !exit in case if input files could not be read
+   if (allocated(NVB)) deallocate(NVB)
 end subroutine Read_Input_Files
+
+
+
+
+subroutine update_VB(matter, i, NVB, Egap)
+   type(Solid), intent(inout) :: matter   ! all material parameters
+   integer, intent(in) :: i   ! index of atom to check
+   real(8), intent(in) :: NVB ! number of valence electrons
+   real(8), intent(in) :: Egap      ! [eV] band gap
+   !-------------------------
+   integer :: old_shl_num, mod_shl_num, j
+   integer, dimension(:), allocatable :: temp_array_int
+   real(8), dimension(:), allocatable :: temp_array
+   character(11), dimension(:), allocatable :: temp_array_ch
+
+   ! New number of valence electrons:
+   matter%Atoms(i)%NVB = NVB
+
+   ! Update number of shells:
+   call exclude_VB(i, matter%Atoms(i)%sh, matter%Atoms(i)%Ne_shell, matter%Atoms(i)%NVB, mod_shl_num) ! below
+
+   old_shl_num = matter%Atoms(i)%sh ! save old uppermost level to use as initial band gap
+   matter%Atoms(i)%sh = mod_shl_num ! new number of shells
+
+   ! Now, lets shorten the atomic arrays:
+   allocate(temp_array(old_shl_num))            ! old data
+   allocate(temp_array_ch(old_shl_num))         ! old data
+   allocate(temp_array_int(old_shl_num))         ! old data
+
+
+   ! EADL shell designator for atomic shells without VB - no need to change, it's all atomic data:
+!    if (allocated(matter%Atoms(i)%Shl_dsgnr_atomic)) then
+!       print*, 'matter%Atoms(i)%Shl_dsgnr_atomic', allocated(matter%Atoms(i)%Shl_dsgnr_atomic), size(matter%Atoms(i)%Shl_dsgnr_atomic), mod_shl_num
+!       temp_array = matter%Atoms(i)%Shl_dsgnr_atomic
+!       deallocate(matter%Atoms(i)%Shl_dsgnr_atomic)
+!       allocate(matter%Atoms(i)%Shl_dsgnr_atomic(mod_shl_num))
+!       do j = 1, mod_shl_num ! core shells only
+!          matter%Atoms(i)%Shl_dsgnr_atomic(j) = temp_array(j)
+!       enddo
+!    endif
+
+   ! EADL shell designator:
+   if (allocated(matter%Atoms(i)%Shl_dsgnr)) then
+      !print*, 'matter%Atoms(i)%Shl_dsgnr', allocated(matter%Atoms(i)%Shl_dsgnr), size(matter%Atoms(i)%Shl_dsgnr), mod_shl_num
+      temp_array = matter%Atoms(i)%Shl_dsgnr
+      deallocate(matter%Atoms(i)%Shl_dsgnr)
+      allocate(matter%Atoms(i)%Shl_dsgnr(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%Shl_dsgnr(j) = temp_array(j)
+      enddo
+   endif
+
+   ! shell names:
+   if (allocated(matter%Atoms(i)%Shell_name)) then
+      !print*, 'matter%Atoms(i)%Shell_name', allocated(matter%Atoms(i)%Shell_name), size(matter%Atoms(i)%Shell_name), mod_shl_num
+      temp_array_ch = matter%Atoms(i)%Shell_name
+      deallocate(matter%Atoms(i)%Shell_name)
+      allocate(matter%Atoms(i)%Shell_name(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%Shell_name(j) = temp_array_ch(j)
+      enddo
+   endif
+
+   ! [eV] ionization potentials for all shells
+   if (allocated(matter%Atoms(i)%Ip)) then
+      !print*, 'matter%Atoms(i)%Ip', allocated(matter%Atoms(i)%Ip), size(matter%Atoms(i)%Ip), mod_shl_num
+      temp_array = matter%Atoms(i)%Ip
+      deallocate(matter%Atoms(i)%Ip)
+      allocate(matter%Atoms(i)%Ip(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%Ip(j) = temp_array(j)
+      enddo
+   endif
+
+   ! [eV] mean kinetic energy of all shells:
+   if (allocated(matter%Atoms(i)%Ek)) then
+      !print*, 'matter%Atoms(i)%Ek', allocated(matter%Atoms(i)%Ek), size(matter%Atoms(i)%Ek), mod_shl_num
+      temp_array = matter%Atoms(i)%Ek
+      deallocate(matter%Atoms(i)%Ek)
+      allocate(matter%Atoms(i)%Ek(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%Ek(j) = temp_array(j)
+      enddo
+   endif
+
+   ! number of electrons in each shell:
+   if (allocated(matter%Atoms(i)%Ne_shell)) then
+      !print*, 'matter%Atoms(i)%Ne_shell', allocated(matter%Atoms(i)%Ne_shell), size(matter%Atoms(i)%Ne_shell), mod_shl_num
+      temp_array = matter%Atoms(i)%Ne_shell
+      deallocate(matter%Atoms(i)%Ne_shell)
+      allocate(matter%Atoms(i)%Ne_shell(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%Ne_shell(j) = temp_array(j)
+      enddo
+   endif
+
+   ! [fs] Auger-decay times for all shells
+   if (allocated(matter%Atoms(i)%Auger)) then
+      !print*, 'matter%Atoms(i)%Auger', allocated(matter%Atoms(i)%Auger), size(matter%Atoms(i)%Auger), mod_shl_num
+      temp_array = matter%Atoms(i)%Auger
+      deallocate(matter%Atoms(i)%Auger)
+      allocate(matter%Atoms(i)%Auger(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%Auger(j) = temp_array(j)
+      enddo
+   endif
+
+   ! type of electron scattering cross-section used for each shell
+   if (allocated(matter%Atoms(i)%TOCS)) then
+      !print*, 'matter%Atoms(i)%TOCS', allocated(matter%Atoms(i)%TOCS), size(matter%Atoms(i)%TOCS), mod_shl_num
+      temp_array_int = matter%Atoms(i)%TOCS
+      deallocate(matter%Atoms(i)%TOCS)
+      allocate(matter%Atoms(i)%TOCS(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%TOCS(j) = temp_array_int(j)
+      enddo
+   endif
+
+   ! number of CDF-functions in each shell:
+   if (allocated(matter%Atoms(i)%N_CDF)) then
+      !print*, 'matter%Atoms(i)%N_CDF', allocated(matter%Atoms(i)%N_CDF), size(matter%Atoms(i)%N_CDF), mod_shl_num
+      temp_array_int = matter%Atoms(i)%N_CDF
+      deallocate(matter%Atoms(i)%N_CDF)
+      allocate(matter%Atoms(i)%N_CDF(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%N_CDF(j) = temp_array_int(j)
+      enddo
+   endif
+
+   ! type of photon absorption cross-section used for each shell:
+   if (allocated(matter%Atoms(i)%TOCSph)) then
+      !print*, 'matter%Atoms(i)%TOCSph', allocated(matter%Atoms(i)%TOCSph), size(matter%Atoms(i)%TOCSph), mod_shl_num
+      temp_array_int = matter%Atoms(i)%TOCSph
+      deallocate(matter%Atoms(i)%TOCSph)
+      allocate(matter%Atoms(i)%TOCSph(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%TOCSph(j) = temp_array_int(j)
+      enddo
+   endif
+
+   ! current number of deep-shell holes in each shell:
+   if (allocated(matter%Atoms(i)%Nh_shell)) then
+      !print*, 'matter%Atoms(i)%Nh_shell', allocated(matter%Atoms(i)%Nh_shell), size(matter%Atoms(i)%Nh_shell), mod_shl_num
+      temp_array = matter%Atoms(i)%Nh_shell
+      deallocate(matter%Atoms(i)%Nh_shell)
+      allocate(matter%Atoms(i)%Nh_shell(mod_shl_num))
+      do j = 1, mod_shl_num ! core shells only
+         matter%Atoms(i)%Nh_shell(j) = temp_array(j)
+      enddo
+   endif
+
+
+   ! Now, modify the VB values where possible:
+   if (i == 1) then
+      matter%Atoms(i)%Shell_name(mod_shl_num) = 'Valence'
+      matter%Atoms(i)%Shl_dsgnr(mod_shl_num) = 63
+      matter%Atoms(i)%Ip(mod_shl_num) = Egap    ! VB only for 1st kind of atoms
+      matter%Atoms(i)%Ek(mod_shl_num) = 0.0d0   ![eV]
+      matter%Atoms(i)%Auger(mod_shl_num) = 1d23 ! [fs] no Auger-decays of VB
+      matter%Atoms(i)%Ne_shell(mod_shl_num) = matter%Atoms(i)%NVB ! number of valence electrons
+   endif
+
+   if (allocated(temp_array)) deallocate(temp_array)
+   if (allocated(temp_array_ch)) deallocate(temp_array_ch)
+   if (allocated(temp_array_int)) deallocate(temp_array_int)
+   !pause 'update_VB'
+end subroutine update_VB
+
+
+
+subroutine exclude_VB(NOA, sh, Ne_shell, NVB, mod_shl_num, N_shl)
+   integer, intent(in) :: NOA   ! number of atom in the compound
+   integer, intent(inout) :: sh ! number of shells of the element
+   real(8), dimension(:), allocatable, intent(inout) :: Ne_shell ! number of electron in each shell
+   integer, intent(in) :: NVB   ! number valence electrons according to periodic table
+   integer, intent(out) :: mod_shl_num    ! modified number of shells
+   integer, intent(in), optional :: N_shl ! if we already counted the number of shells
+   integer i, counter
+   real(8) Ne_cur
+   real(8), dimension(size(Ne_shell)) :: Ne_temp
+   if (.not.present(N_shl)) then
+      Ne_cur = 0.0d0 ! to start counting
+      counter = 0
+      SH_COUNT: do i = sh,1,-1
+         Ne_cur = Ne_cur + Ne_shell(i)
+         counter = counter + 1
+         if (Ne_cur >= NVB) exit SH_COUNT
+      enddo SH_COUNT
+      if (NOA == 1) then
+         mod_shl_num = sh - counter + 1 ! all deep shells plus one for VB
+      else
+         mod_shl_num = sh - counter     ! all deep shells, but no VB for other sorts of atoms
+      endif
+   else
+      mod_shl_num = N_shl ! all deep shells plus one for VB
+   endif
+!    if (mod_shl_num < 1) mod_shl_num = 1 ! for elements with just 1 shell filled (H and He)
+
+   if (size(Ne_shell) /= mod_shl_num) then ! redefine it:
+      Ne_temp = Ne_shell
+      if (allocated(Ne_shell)) deallocate(Ne_shell)
+      allocate(Ne_shell(mod_shl_num)) ! new size
+      RESHAP: do i = 1, mod_shl_num-1 ! deep shells are correct
+         Ne_shell(i) = Ne_temp(i)
+      enddo RESHAP
+      if (mod_shl_num > 0) Ne_shell(mod_shl_num) = NVB ! this is number of electrons in the VB
+   endif
+
+end subroutine exclude_VB
+
 
 
 subroutine set_powder_diffraction_grid(numpar, Scell)
@@ -1246,57 +1477,9 @@ subroutine get_EADL_data(matter, numpar, Err)
 end subroutine get_EADL_data
 
 
-subroutine exclude_VB(NOA, sh, Ne_shell, NVB, mod_shl_num, N_shl)
-   integer, intent(in) :: NOA   ! number of atom in the compound
-   integer, intent(inout) :: sh ! number of shells of the element
-   real(8), dimension(:), allocatable, intent(inout) :: Ne_shell ! number of electron in each shell
-   integer, intent(in) :: NVB   ! number valence electrons according to periodic table
-   integer, intent(out) :: mod_shl_num    ! modified number of shells
-   integer, intent(in), optional :: N_shl ! if we already counted the number of shells 
-   integer i, counter
-   real(8) Ne_cur
-   real(8), dimension(size(Ne_shell)) :: Ne_temp
-   if (.not.present(N_shl)) then
-      Ne_cur = 0.0d0 ! to start counting
-      counter = 0
-      SH_COUNT: do i = sh,1,-1
-         Ne_cur = Ne_cur + Ne_shell(i)
-         counter = counter + 1
-         if (Ne_cur >= NVB) exit SH_COUNT
-      enddo SH_COUNT
-      if (NOA == 1) then 
-         mod_shl_num = sh - counter + 1 ! all deep shells plus one for VB
-      else
-         mod_shl_num = sh - counter     ! all deep shells, but no VB for other sorts of atoms
-      endif
-   else
-      mod_shl_num = N_shl ! all deep shells plus one for VB
-   endif
-!    if (mod_shl_num < 1) mod_shl_num = 1 ! for elements with just 1 shell filled (H and He)
-
-!    print*, NVB, mod_shl_num, sh
-!    print*, Ne_shell(:)
-!    pause 'exclude_VB - 0'
-
-   if (size(Ne_shell) /= mod_shl_num) then ! redefine it:
-      Ne_temp = Ne_shell
-      if (allocated(Ne_shell)) deallocate(Ne_shell)
-      allocate(Ne_shell(mod_shl_num)) ! new size
-      RESHAP: do i = 1, mod_shl_num-1 ! deep shells are correct
-         Ne_shell(i) = Ne_temp(i)
-      enddo RESHAP
-      if (mod_shl_num > 0) Ne_shell(mod_shl_num) = NVB ! this is number of electrons in the VB
-   endif
 
 
-!     print*, NVB, mod_shl_num, sh
-!     print*, Ne_shell(:)
-!     pause 'exclude_VB'
-end subroutine exclude_VB
-
-
-
-subroutine read_TB_parameters(matter, numpar, TB_Repuls, TB_Hamil, TB_Waals, TB_Coul, TB_Expwall, Err)
+subroutine read_TB_parameters(matter, numpar, TB_Repuls, TB_Hamil, TB_Waals, TB_Coul, TB_Expwall, NVB, Err)
    type(Solid), intent(in) :: matter	! all material parameters
    type(Numerics_param), intent(inout) :: numpar 	! all numerical parameters
    ! For polymorphic variables:
@@ -1305,6 +1488,7 @@ subroutine read_TB_parameters(matter, numpar, TB_Repuls, TB_Hamil, TB_Waals, TB_
    class(TB_vdW),  dimension(:,:), allocatable, intent(out) :: TB_Waals         ! parameters of the van der Waals for TB
    class(TB_Coulomb),  dimension(:,:), allocatable, intent(out) :: TB_Coul	! parameters of the Coulomb together with TB
    class(TB_Exp_wall),  dimension(:,:), allocatable, intent(out) :: TB_Expwall	! parameters of the exponential wall with TB
+   real(8), dimension(:), intent(inout) :: NVB    ! number of valence electrons in each element (if given; e.g. in dftb skf files)
    type(Error_handling), intent(inout) :: Err	! error save
    !========================================================
    integer :: FN, count_lines, Reason, INFO, i, j !, N
@@ -1316,6 +1500,8 @@ subroutine read_TB_parameters(matter, numpar, TB_Repuls, TB_Hamil, TB_Waals, TB_
    !Folder_name = 'INPUT_DATA'//trim(adjustl(numpar%path_sep))
    Folder_name = trim(adjustl(numpar%input_path))
    Path = trim(adjustl(Folder_name))//trim(adjustl(matter%Name))
+
+   NVB = -1 ! to start with, no number given
    
    do_first:do i = 1, matter%N_KAO
       do_second:do j = 1, matter%N_KAO
@@ -1479,7 +1665,7 @@ subroutine read_TB_parameters(matter, numpar, TB_Repuls, TB_Hamil, TB_Waals, TB_
 
 
          !-----------------------------------------
-         ! Secodnd, read the repulsive part specifications:
+         ! Second, read the repulsive part specifications:
          !-----------------------------------------
          write(ch_temp,'(a)') trim(adjustl(matter%Atoms(i)%Name))//'_'//trim(adjustl(matter%Atoms(j)%Name))//'_'
          write(File_name, '(a,a,a)') trim(adjustl(Path)), trim(adjustl(numpar%path_sep)), trim(adjustl(ch_temp))//'TB_Repulsive_parameters.txt'
@@ -1677,9 +1863,9 @@ subroutine read_TB_parameters(matter, numpar, TB_Repuls, TB_Hamil, TB_Waals, TB_
                Error_descript = ''
                select type (TB_Repuls)  ! to confirm that repulsive part is consistent with the Hamiltonian
                type is (TB_Rep_DFTB)   ! repulsive parameters provided in the skf-file
-                  call read_DFTB_TB_Params(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, Error_descript, INFO) ! below
+                  call read_DFTB_TB_Params(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, NVB(i), Error_descript, INFO) ! below
                type is (TB_Rep_DFTB_no)   ! no repulsive parameters in skf-file
-                  call read_DFTB_TB_Params_no_rep(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, Error_descript, INFO) ! below
+                  call read_DFTB_TB_Params_no_rep(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, NVB(i), Error_descript, INFO) ! below
                endselect
                if (INFO .NE. 0) then
                   Err%Err_descript = trim(adjustl(Error_descript))//' in file '//trim(adjustl(File_name)) 
@@ -4279,13 +4465,14 @@ end subroutine read_Mehl_TB_Hamiltonian
 
 
 
-subroutine read_DFTB_TB_Params(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, Error_descript, INFO)
+subroutine read_DFTB_TB_Params(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, NVB, Error_descript, INFO)
    integer, intent(in) :: FN ! file number where to read from
    integer, intent(in) :: i, j  ! numbers of pair of elements for which we read the data
    type(TB_H_DFTB), dimension(:,:), intent(inout) ::  TB_Hamil ! parameters of the Hamiltonian of TB
    type(TB_Rep_DFTB), dimension(:,:), intent(inout) ::  TB_Repuls ! parameters of the Hamiltonian of TB
    type(Numerics_param), intent(inout) :: numpar 	! all numerical parameters
    type(Solid), intent(in) :: matter	! all material parameters
+   real(8), intent(inout) :: NVB    ! number of valence electrons
    character(*), intent(out) :: Error_descript	! error save
    integer, intent(out) :: INFO	! error description
    !------------------------------------------------------
@@ -4366,7 +4553,7 @@ subroutine read_DFTB_TB_Params(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, Err
    endif
    
    ToA = same_or_different_atom_types(trim(adjustl(matter%Atoms(i)%Name)), trim(adjustl(matter%Atoms(j)%Name))) ! module "Dealing_with_DFTB"
-   call read_skf_file(FN_skf, TB_Hamil(i,j), TB_Repuls(i,j), ToA, Error_descript)    ! module "Dealing_with_DFTB"
+   call read_skf_file(FN_skf, TB_Hamil(i,j), TB_Repuls(i,j), ToA, NVB, Error_descript)    ! module "Dealing_with_DFTB"
    if (LEN(trim(adjustl(Error_descript))) > 0) then
       INFO = 5
       goto 3426
@@ -4386,13 +4573,14 @@ end subroutine read_DFTB_TB_Params
 
 
 
-subroutine read_DFTB_TB_Params_no_rep(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, Error_descript, INFO)
+subroutine read_DFTB_TB_Params_no_rep(FN, i,j, TB_Hamil, TB_Repuls, numpar, matter, NVB, Error_descript, INFO)
    integer, intent(in) :: FN ! file number where to read from
    integer, intent(in) :: i, j  ! numbers of pair of elements for which we read the data
    type(TB_H_DFTB), dimension(:,:), intent(inout) ::  TB_Hamil ! parameters of the Hamiltonian of TB
    type(TB_Rep_DFTB_no), dimension(:,:), intent(inout) ::  TB_Repuls ! parameters of the Hamiltonian of TB
    type(Numerics_param), intent(inout) :: numpar 	! all numerical parameters
    type(Solid), intent(in) :: matter	! all material parameters
+   real(8), intent(inout) :: NVB    ! number of valence electrons
    character(*), intent(out) :: Error_descript	! error save
    integer, intent(out) :: INFO	! error description
    !------------------------------------------------------
@@ -4489,7 +4677,7 @@ subroutine read_DFTB_TB_Params_no_rep(FN, i,j, TB_Hamil, TB_Repuls, numpar, matt
    endif
 
    ToA = same_or_different_atom_types(trim(adjustl(matter%Atoms(i)%Name)), trim(adjustl(matter%Atoms(j)%Name))) ! module "Dealing_with_DFTB"
-   call read_skf_file_no_rep(FN_skf, TB_Hamil(i,j), TB_Repuls(i,j), ToA, Error_descript)    ! module "Dealing_with_DFTB"
+   call read_skf_file_no_rep(FN_skf, TB_Hamil(i,j), TB_Repuls(i,j), ToA, NVB, Error_descript)    ! module "Dealing_with_DFTB"
    if (LEN(trim(adjustl(Error_descript))) > 0) then
       INFO = 5
       goto 3426
@@ -8640,7 +8828,7 @@ subroutine Get_list_of_materials(path_sep)
 #ifdef _OPENMP
    iret = system(trim(adjustl(command)))   ! execute the command to save file names in the temp file
 #else
-   call system(trim(adjustl(command))) ! execute the command to save file names in the temp file
+   call execute_command_line(trim(adjustl(command))) ! execute the command to save file names in the temp file
 #endif
 
    FN=200

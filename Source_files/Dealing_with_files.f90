@@ -505,16 +505,16 @@ subroutine copy_file(file_to_copy, folder_copy_to, OS_ind, add_com)
    else ! assume linux
       command='cp '//trim(adjustl(file_to_copy))//' '//trim(adjustl(folder_copy_to))//trim(adjustl(add_option))
    endif
-   CALL system(command)
+   call execute_command_line(command)
 end subroutine copy_file
 
 
 subroutine unix_unlimiting()
    character(200) command
    command='ulimit -s unlimited'
-   CALL system(command)
+   call execute_command_line(command)
    command='limit stacksize unlimited'
-   CALL system(command)
+   call execute_command_line(command)
    ! System-specific comands to find paths to libraries:
 !    command='export LD_LIBRARY_PATH=/opt/intel/2011/lib/intel64:$LD_LIBRARY_PATH'
 !    CALL system(command)
