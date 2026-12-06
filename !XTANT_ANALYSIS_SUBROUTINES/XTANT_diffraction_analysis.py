@@ -36,16 +36,14 @@ OUT_full_peak_intensities_normalized    = "OUT_full_peak_intensities_normalized.
 # Parameters of the analysis:
 # Define miller indices for diffraction peaks:
 hkl_list = [
-        (2,0,0),
-        (1,0,1),
-        (2,1,1),
+        (1,1,1),
         (2,2,0),
-        (1,1,2),
-        (0,0,4)
+        (2,0,0),
+        (3,1,1)
         ]
 
 # Define the size of the supercell in the units of the unit-cell:
-n_cells=(4, 4, 7)
+n_cells=(4, 4, 4)
 
 
 # File with reference coordinates (ideal structure):
@@ -264,6 +262,16 @@ def main():
     plot_dw_peak_intensities(intensities_full_norm, time=time, output_file="OUT_full_peak_intensities_normalized.png",
                              DW_title="Diffraction (normalized)")
 
+    # Get Debye temperatures from diffraction peak intensities:
+    if kinetic_energies is not None:
+        thetaD_diffraction = (
+            compute_debye_temperature_from_diffraction(temperature=temperature, intensities=intensities_full_norm, cells=cells,
+                hkl_list=hkl_list, masses_amu=masses_amu, n_cells=n_cells)
+        )
+
+        save_diffraction_debye_temperature("OUT_Diffraction_Debye_temperature.dat", thetaD_diffraction, time=time)
+
+        plot_diffraction_debye_temperature(thetaD_diffraction, time=time, output_file="OUT_Diffraction_Debye_temperature.png")
 
 
 
@@ -1134,6 +1142,110 @@ def _frame_intensities(r, cell, hkl_list, n, coefficients, atomic_numbers):
 
 
 
+def compute_debye_temperature_from_diffraction(
+        temperature,
+        intensities,
+        cells,
+        hkl_list,
+        masses_amu,
+        n_cells=(1,1,1)):
+    """
+    Extract Debye temperatures from diffraction peak intensities.
+
+    Uses
+
+        I/I0 = exp(-G^2 <u^2>/3)
+
+    and
+
+        Theta_D = sqrt(
+                    9*hbar^2*T /
+                    (M*kB*<u^2>)
+                  )
+
+    Parameters
+    ----------
+    temperature : ndarray (nframes)
+        Atomic temperature [K]
+
+    intensities : dict
+        Normalized diffraction intensities
+        {(h,k,l): ndarray}
+
+    cells : list
+        Simulation cells
+
+    hkl_list : list
+        List of diffraction peaks
+
+    masses_amu : ndarray
+        Atomic masses [amu]
+
+    n_cells : tuple
+        Supercell dimensions
+
+    Returns
+    -------
+    thetaD : dict
+        {(h,k,l): ndarray}
+    """
+
+    HBAR = 1.054571817e-34
+    KB    = 1.380649e-23
+    AMU   = 1.66053906660e-27
+
+    M_eff = np.mean(masses_amu) * AMU
+
+    n = np.asarray(n_cells, dtype=float)
+
+    thetaD = {}
+
+    for hkl in hkl_list:
+
+        theta = np.full(len(temperature), np.nan)
+
+        for iframe, cell in enumerate(cells):
+
+            I = intensities[hkl][iframe]
+
+            if I <= 0.0 or I > 1.0:
+                continue
+
+            B_super = np.asarray(
+                reciprocal_lattice(cell),
+                dtype=float
+            )
+
+            B_unit = B_super * n[:, None]
+
+            G = np.asarray(hkl, dtype=float) @ B_unit
+
+            G2 = np.dot(G, G)
+
+            if G2 <= 0.0:
+                continue
+
+            msd = -3.0 * np.log(I) / G2
+
+            msd *= 1.0e-20   # Å² -> m²
+
+            T = temperature[iframe]
+
+            if T <= 0.0 or msd <= 0.0:
+                continue
+
+            theta[iframe] = np.sqrt(
+                9.0 * HBAR**2 * T
+                /
+                (M_eff * KB * msd)
+            )
+
+        thetaD[hkl] = theta
+
+    return thetaD
+
+
+
 
 
 
@@ -1405,7 +1517,51 @@ def write_extxyz(
     print(f"Saved thermal positions: {filename}")
 
 
+def save_diffraction_debye_temperature(
+        filename,
+        thetaD,
+        time=None):
+    """
+    Save Debye temperatures extracted
+    from diffraction peaks.
+    """
 
+    hkls = list(thetaD.keys())
+
+    nframes = len(thetaD[hkls[0]])
+
+    if time is not None and len(time) == nframes:
+        first_col = np.asarray(time)
+        first_fmt = "%.6e"
+        xlabel = "Time_fs"
+    else:
+        first_col = np.arange(nframes)
+        first_fmt = "%8d"
+        xlabel = "Frame"
+
+    data = [first_col]
+    labels = [xlabel]
+
+    for hkl in hkls:
+
+        labels.append(
+            f"ThetaD_{hkl[0]}{hkl[1]}{hkl[2]}"
+        )
+
+        data.append(thetaD[hkl])
+
+    np.savetxt(
+        filename,
+        np.column_stack(data),
+        fmt=[first_fmt] +
+            ["%.10e"] * len(hkls),
+        header=" ".join(labels)
+    )
+
+    print(
+        f"Saved diffraction Debye temperatures: "
+        f"{filename}"
+    )
 
 
 def save_dw_peak_intensities(
@@ -1563,6 +1719,70 @@ def plot_dw_peak_intensities(
     print(f"Saved figure: {output_file}")
 
 
+
+def plot_diffraction_debye_temperature(
+        thetaD,
+        time=None,
+        output_file="OUT_Diffraction_Debye_temperature.png"):
+    """
+    Plot Debye temperatures
+    extracted from diffraction peaks.
+    """
+
+    hkls = list(thetaD.keys())
+
+    nframes = len(thetaD[hkls[0]])
+
+    x, xlabel = get_x_axis(
+        nframes,
+        time=time
+    )
+
+    fig, ax = plt.subplots(
+        figsize=(5,4)
+    )
+
+    styles = ["-", "--", ":", "-."]
+
+    for i, hkl in enumerate(hkls):
+
+        ax.plot(
+            x,
+            thetaD[hkl],
+            lw=1.0,
+            ls=styles[i % len(styles)],
+            label=f"({hkl[0]}{hkl[1]}{hkl[2]})"
+        )
+
+    ax.set_xlabel(
+        xlabel,
+        fontsize=12
+    )
+
+    ax.set_ylabel(
+        r"Debye temperature (K)",
+        fontsize=12
+    )
+
+    ax.grid(False)
+
+    ax.legend(
+        frameon=True
+    )
+
+    fig.tight_layout()
+
+    fig.savefig(
+        output_file,
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    plt.close(fig)
+
+    print(
+        f"Saved figure: {output_file}"
+    )
 
 
 
