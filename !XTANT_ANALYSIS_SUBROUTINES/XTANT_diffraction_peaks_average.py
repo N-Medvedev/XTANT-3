@@ -19,7 +19,7 @@ Output (in <root>/):
   peaks_average.png
 
 Usage:
-    python XTANT_peaks_average.py [root_dir] [-p "OUTPUT_MgO_*"] [--relative] [--log]
+    python XTANT_diffraction_peaks_average.py [root_dir] [-p "OUTPUT_MgO_*"] [--align-pulse] [--log]
 """
 import argparse
 import re
@@ -36,8 +36,13 @@ LABEL_RE = re.compile(r"\(([^)]+)\)")
 parser = argparse.ArgumentParser()
 parser.add_argument("root", nargs="?", default=".", help="directory with the folders")
 parser.add_argument("-p", "--pattern", default="OUTPUT_*", help="folder name pattern")
-parser.add_argument("--relative", action="store_true",
-                    help="shift each run so that it starts at t = 0")
+
+#parser.add_argument("--relative", action="store_true", help="shift each run so that it starts at t = 0")
+#parser.add_argument("--align-pulse", action="store_true", help="align each run so pulse maximum is at t = 0")
+group = parser.add_mutually_exclusive_group()
+group.add_argument("--relative", action="store_true", help="shift each run so that it starts at t = 0")
+group.add_argument("--align-pulse", action="store_true", help="align each run so pulse maximum is at t = 0")
+
 parser.add_argument("--log", action="store_true", help="logarithmic y axis")
 args = parser.parse_args()
 
@@ -59,6 +64,32 @@ def read_header(fpath):
     return labels, two_theta
 
 
+def read_pulse_time(folder):
+    """
+    Return pulse maximum time [fs] from OUTPUT_*_Parameters.txt.
+    """
+    param_files = list(folder.glob("!OUTPUT*_Parameters.txt"))
+
+    if not param_files:
+        raise FileNotFoundError(
+            f"No !OUTPUT*_Parameters.txt found in {folder}"
+        )
+
+    with open(param_files[0]) as f:
+        for line in f:
+            if "Pulse maximum at" in line:
+                m = re.search(
+                    r"Pulse maximum at\s+([-+]?\d*\.?\d+(?:[Ee][-+]?\d+)?)",
+                    line
+                )
+                if m:
+                    return float(m.group(1))
+
+    raise ValueError(
+        f"Pulse maximum not found in {param_files[0]}"
+    )
+
+
 runs = []          # list of (time, {label: intensity array})
 two_theta_all = {}  # label -> 2theta string (from the first file with that peak)
 
@@ -72,7 +103,19 @@ for folder in sorted(root.glob(args.pattern)):
         print(f"WARNING: {fpath}: header/data mismatch, skipping")
         continue
     data = data[np.argsort(data[:, 0])]
-    t = data[:, 0] - (data[0, 0] if args.relative else 0.0)
+
+    #t = data[:, 0] - (data[0, 0] if args.relative else 0.0)
+    if args.align_pulse:
+        pulse_time = read_pulse_time(folder)
+        t = data[:, 0] - pulse_time
+    elif args.relative:
+        t = data[:, 0] - data[0, 0]
+    else:
+        t = data[:, 0]
+
+    if args.align_pulse:
+        print(f"   Pulse maximum = {pulse_time:.3f} fs")
+
     runs.append((t, {lab: data[:, 1 + i] for i, lab in enumerate(labels)}))
     for lab in labels:
         two_theta_all.setdefault(lab, two_theta.get(lab, "?"))
