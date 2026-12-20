@@ -2673,6 +2673,7 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
    !complex(8) :: expfac, SH_1
    complex, dimension(:,:), allocatable :: CHij_temp, CHij_non, CSij_save, CHij_orth, CWF_orth, cPPRx_0, cPPRy_0, cPPRz_0, CSij
    complex, dimension(:,:,:,:), allocatable :: cTnn_0, cTnn_c
+   complex, dimension(:,:), allocatable :: cSXx, cSXy, cSXz   ! position-weighted overlap operator (non-orthogonal expression)
    complex :: expfac, SH_1
    real(8), dimension(:), allocatable :: Norm1
    real(8), dimension(3,3,3,3), target :: distances_to_image_cells
@@ -2681,6 +2682,7 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
    real(8) :: temp, kx, ky, kz, zb(3), R, x, y, z
    real(8), target :: nol, dx, dy, dz
    real(8), pointer :: x1, y1, z1
+   logical :: nonorth_P
    character(200) :: Error_descript
 
    nol = 0.0d0
@@ -3044,6 +3046,664 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
       cPRRy = cmplx(0.0d0,0.0d0)	! to start with
       cPRRz = cmplx(0.0d0,0.0d0)	! to start with
 
+      nonorth_P = (present(Sij) .and. (numpar%optic_model /= 4) .and. (.not. present(cTnn)))
+      if (nonorth_P) allocate(cSXx(Nsiz,Nsiz), cSXy(Nsiz,Nsiz), cSXz(Nsiz,Nsiz), source = (0.0d0,0.0d0))
+
+!       !$omp parallel
+!       !$omp do private(j, m, atom_2, i, x1, y1, z1, dx, dy, dz, j1, l, i1, k, SH_1, n, nn)
+      do j = 1,nat   ! all atoms
+         !m = Scell(NSC)%Near_neighbor_size(j)
+         !do atom_2 = 0,m ! do only for atoms close to that one
+            !if (atom_2 == 0) then
+            !   i = j
+            !else
+            !   i = Scell(NSC)%Near_neighbor_list(j,atom_2) ! this is the list of such close atoms
+            !   x1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,1) ! at this distance, X
+            !   y1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,2) ! at this distance, Y
+            !   z1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,3) ! at this distance, Z
+            !endif ! (atom_2 .EQ. 0)
+         do i = 1,nat   ! all pairs of atoms
+            call shortest_distance(Scell(NSC), j, i, R, x1=dx, y1=dy, z1=dz) ! module "Atomic_tools"
+            x1 => dx
+            y1 => dy
+            z1 => dz
+
+            if (i > 0) then
+               do j1 = 1,norb	! all orbitals for sp3d5
+                  l = (j-1)*norb+j1
+                  do i1 = 1,norb	! all orbitals for sp3d5
+                     k = (i-1)*norb+i1
+                     if (i == j) then ! contribution of the same atom, according to Trani:
+                        if (j1 == i1) then
+                           ! Skip the same orbital, no overlap
+                        else
+                           ! i*(R-R') terms:
+                           if (numpar%optic_model == 4) then ! orthogonal expression:
+                              ! Orthogonalized Hamiltonian:
+                              SH_1 = g_CI * CMPLX(0.27d0, 0.0d0) * CHij_orth(k,l)   ! testing
+                           elseif (nonorth_P) then ! corrected non-orthogonal expression: H and S parts kept separately
+                              SH_1 = g_CI * CMPLX(0.27d0, 0.0d0) * CHij_non(k,l)
+                              cSXx(k,l) = g_CI * CMPLX(0.27d0, 0.0d0) * CSij_save(k,l)
+                              cSXy(k,l) = cSXx(k,l)
+                              cSXz(k,l) = cSXx(k,l)
+                           else  ! old expression (only used when cTnn is requested)
+                              SH_1 = g_CI * CMPLX(0.27d0, 0.0d0) * (CHij_non(k,l) - CMPLX(Ei(l),0.0d0)*CSij_save(k,l))
+                           endif
+
+                           cPRRx(k,l) = SH_1
+                           cPRRy(k,l) = SH_1
+                           cPRRz(k,l) = SH_1
+
+                           if (present(cTnn)) then
+                              SH_1 = -0.27d0**2
+                              cTnn_c(k,l,:,:) = SH_1 * CHij_orth(k,l)
+                           endif
+                        endif
+                     else  ! different atoms at distance {x,y,z}:
+                        ! i*(R-R') terms:
+                        if (numpar%optic_model == 4) then ! orthogonalized expression:
+                           SH_1 = CHij_orth(k,l)
+                        else  ! nonorthogonal
+                           SH_1 = CHij_non(k,l)
+                           if (present(Sij)) then ! nonorthogonal Hamiltonian:
+                              if (nonorth_P) then ! corrected expression: S part kept separately (same displacement as for the H part)
+                                 cSXx(k,l) = g_CI * x1 * CSij_save(k,l)
+                                 cSXy(k,l) = g_CI * y1 * CSij_save(k,l)
+                                 cSXz(k,l) = g_CI * z1 * CSij_save(k,l)
+                              else   ! old expression (only used when cTnn is requested)
+                                 SH_1 = SH_1 - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)
+                              endif
+                           endif
+                           !(cPRRx(k,l) = g_CI*x1*SH_1 etc. stays as it is: for nonorth_P it now contains XH only)
+
+
+                        endif
+
+                        cPRRx(k,l) = g_CI * CMPLX(x1, 0.0d0)*SH_1
+                        cPRRy(k,l) = g_CI * CMPLX(y1, 0.0d0)*SH_1
+                        cPRRz(k,l) = g_CI * CMPLX(z1, 0.0d0)*SH_1
+
+                        if (present(cTnn)) then
+                           cTnn_c(k,l,1,1) = -(x1*x1) * CHij_orth(k,l)
+                           cTnn_c(k,l,2,2) = -(y1*y1) * CHij_orth(k,l)
+                           cTnn_c(k,l,3,3) = -(z1*z1) * CHij_orth(k,l)
+                           SH_1 = -(x1*y1) * CHij_orth(k,l)
+                           cTnn_c(k,l,1,2) = SH_1
+                           cTnn_c(k,l,2,1) = SH_1 !cTnn(k,l,1,2) !-(y1*x1) * CHij_orth(k,l)
+                           SH_1 = -(x1*z1) * CHij_orth(k,l)
+                           cTnn_c(k,l,1,3) = SH_1 !-(x1*z1) * CHij_orth(k,l)
+                           cTnn_c(k,l,3,1) = SH_1 !cTnn(k,l,1,3) !-(z1*x1) * CHij_orth(k,l)
+                           SH_1 = -(y1*z1) * CHij_orth(k,l)
+                           cTnn_c(k,l,2,3) = SH_1 !-(y1*z1) * CHij_orth(k,l)
+                           cTnn_c(k,l,3,2) = SH_1 !cTnn(k,l,2,3) !-(z1*y1) * CHij_orth(k,l)
+                        endif
+                     endif
+
+                     if (real(cPRRx(k,l)) .GT. 1d10) write(*,'(i5,i5,es,es, es,es, es,es, es, es)') i, j, cPRRx(k,l),  CHij_non(k,l), CSij_save(k,l),  Ei(k), x1
+                     if (real(cPRRy(k,l)) .GT. 1d10) print*, i, j, cPRRy(k,l)
+                     if (real(cPRRz(k,l)) .GT. 1d10) print*, i, j, cPRRz(k,l)
+                  enddo ! i1
+               enddo ! j1
+            endif ! (i > 0)
+         enddo ! atom_2
+      enddo ! j
+!       !$omp end do
+!       !$OMP BARRIER
+
+
+      if (nonorth_P) then
+         temp = g_me/g_h * g_e * 1.0d-10        ! [kg*m/s]: (m_e/hbar) * (eV*A -> J*m)  -- no extra factors
+         call momentum_matrix_nonorth(CHij_temp, Ei, cPRRx, cSXx, temp)   ! cPRRx: XH in, momentum matrix elements in the eigenbasis out
+         call momentum_matrix_nonorth(CHij_temp, Ei, cPRRy, cSXy, temp)
+         call momentum_matrix_nonorth(CHij_temp, Ei, cPRRz, cSXz, temp)
+         deallocate(cSXx, cSXy, cSXz)
+         goto 9100                              ! skip the old pipeline
+      endif
+
+
+      if (numpar%optic_model /= 4) then ! use nonorthogonal wave-functions:
+         CWF_orth = CHij_temp ! copy them into this array used below
+      endif
+
+      do i = 1, Nsiz ! ensure WF normalization to 1
+         Norm1(i) = SQRT( SUM( conjg(CWF_orth(:,i)) * CWF_orth(:,i) ) )
+         !print*, i, Norm1(i)  ! not 1 for non-orthogonal Hamiltonians
+      enddo
+
+      do i = 1, Nsiz
+         do nn = 1, Nsiz
+            cPPRx_0(i,nn) = SUM(cPRRx(i,:)*CWF_orth(:,nn)) / Norm1(nn)
+            cPPRy_0(i,nn) = SUM(cPRRy(i,:)*CWF_orth(:,nn)) / Norm1(nn)
+            cPPRz_0(i,nn) = SUM(cPRRz(i,:)*CWF_orth(:,nn)) / Norm1(nn)
+         enddo ! j
+      enddo ! i
+
+
+      if (present(cTnn)) then
+!          !$omp do
+         do i = 1, Nsiz ! upper triangle
+            do nn = 1, Nsiz
+               cTnn_0(i,nn,1,1) = SUM(cTnn_c(i,:,1,1)*CWF_orth(:,nn)) / Norm1(nn)
+               cTnn_0(i,nn,1,2) = SUM(cTnn_c(i,:,1,2)*CWF_orth(:,nn)) / Norm1(nn)
+               cTnn_0(i,nn,1,3) = SUM(cTnn_c(i,:,1,3)*CWF_orth(:,nn)) / Norm1(nn)
+               cTnn_0(i,nn,2,2) = SUM(cTnn_c(i,:,2,2)*CWF_orth(:,nn)) / Norm1(nn)
+               cTnn_0(i,nn,2,3) = SUM(cTnn_c(i,:,2,3)*CWF_orth(:,nn)) / Norm1(nn)
+               cTnn_0(i,nn,3,3) = SUM(cTnn_c(i,:,3,3)*CWF_orth(:,nn)) / Norm1(nn)
+            enddo ! j
+         enddo ! i
+!          !$omp end do
+!          !$OMP BARRIER
+!          !$omp do
+         do i = 1, Nsiz ! lower triangle
+            do nn = 1, Nsiz
+               cTnn_0(i,nn,2,1) = cTnn_0(i,nn,1,2) !SUM(cTnn(i,:,2,1)*CWF_orth(:,nn)) / Norm1(nn)
+               cTnn_0(i,nn,3,1) = cTnn_0(i,nn,1,3) !SUM(cTnn(i,:,3,1)*CWF_orth(:,nn)) / Norm1(nn)
+               cTnn_0(i,nn,3,2) = cTnn_0(i,nn,2,3) !SUM(cTnn(i,:,3,2)*CWF_orth(:,nn)) / Norm1(nn)
+            enddo ! j
+         enddo ! i
+!          !$omp end do
+!          !$OMP BARRIER
+      endif
+
+!       !$omp do
+      do n = 1, Nsiz
+         do nn = 1, Nsiz
+            cPRRx(n,nn) = SUM(conjg(CWF_orth(:,n))*cPPRx_0(:,nn)) / Norm1(n)   ! correct
+            cPRRy(n,nn) = SUM(conjg(CWF_orth(:,n))*cPPRy_0(:,nn)) / Norm1(n)
+            cPRRz(n,nn) = SUM(conjg(CWF_orth(:,n))*cPPRz_0(:,nn)) / Norm1(n)
+!             cPRRx(n,nn) = SUM(conjg(CWF_orth(n,:))*cPPRx_0(:,nn)) / Norm1(n)  ! wrong
+!             cPRRy(n,nn) = SUM(conjg(CWF_orth(n,:))*cPPRy_0(:,nn)) / Norm1(n)
+!             cPRRz(n,nn) = SUM(conjg(CWF_orth(n,:))*cPPRz_0(:,nn)) / Norm1(n)
+         enddo ! nn
+      enddo ! n
+!       !$omp end do
+!       !$OMP BARRIER
+
+
+      if (present(cTnn)) then
+!          !$omp do
+         do n = 1, Nsiz ! upper triangle
+            do nn = 1, Nsiz
+               cTnn_c(n,nn,1,1) = SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,1,1)) / Norm1(n)
+               cTnn_c(n,nn,1,2) = SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,1,2)) / Norm1(n)
+               cTnn_c(n,nn,1,3) = SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,1,3)) / Norm1(n)
+               cTnn_c(n,nn,2,2) = SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,2,2)) / Norm1(n)
+               cTnn_c(n,nn,2,3) = SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,2,3)) / Norm1(n)
+               cTnn_c(n,nn,3,3) = SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,3,3)) / Norm1(n)
+            enddo ! nn
+         enddo ! n
+!          !$omp end do
+!          !$OMP BARRIER
+!          !$omp do
+         do n = 1, Nsiz ! lower triangle
+            do nn = 1, Nsiz
+               cTnn_c(n,nn,2,1) = cTnn_c(n,nn,1,2)  !SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,2,1)) / Norm1(n)
+               cTnn_c(n,nn,3,1) = cTnn_c(n,nn,1,3)  !SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,3,1)) / Norm1(n)
+               cTnn_c(n,nn,3,2) = cTnn_c(n,nn,2,3)  !SUM(conjg(CWF_orth(:,n))*cTnn_0(:,nn,3,2)) / Norm1(n)
+            enddo ! j
+         enddo ! i
+      endif
+!       !$omp end parallel
+
+      ! Convert in SI units of momentum:
+      temp = g_me/g_h * g_e*1.0d-10 ! [kg*m/s]
+      if ( present(Sij) .and. (numpar%optic_model /= 4) ) then ! for non-orthogonal calculations only
+         temp = temp*0.5d0 ! correcting factor
+      endif
+      cPRRx = cPRRx * temp
+      cPRRy = cPRRy * temp
+      cPRRz = cPRRz * temp
+
+      ! Term with k, according to
+      ! [B. Holst, M. French, R. Redmer, Phys. Rev. B 83, 235120 (2011)], Eq.(18):
+!       do n = 1, Nsiz
+!          cPRRx(n,n) = cPRRx(n,n) + DCMPLX( sqrt(kx**2 + ky**2 + kz**2)*1.0d10*g_h, 0.0d0 )
+!          cPRRy(n,n) = cPRRy(n,n) + DCMPLX( sqrt(kx**2 + ky**2 + kz**2)*1.0d10*g_h, 0.0d0 )
+!          cPRRz(n,n) = cPRRz(n,n) + DCMPLX( sqrt(kx**2 + ky**2 + kz**2)*1.0d10*g_h, 0.0d0 )
+!       enddo
+
+      ! And kinetic energy:
+      if (present(cTnn)) then
+         cTnn = dble(cTnn_c) * temp/g_h*1.0d-10  ! [dimensionless]
+      endif
+9100  continue ! for new nonorthagonal calculations
+   end if
+
+   deallocate(CHij_temp, CHij_non)
+   if (allocated(CSij_save)) deallocate(CSij_save)
+   if (allocated(CHij_orth)) deallocate(CHij_orth)
+   if (allocated(CWF_orth)) deallocate(CWF_orth)
+   if (allocated(CSij)) deallocate(CSij)
+   if (allocated(cPPRx_0)) deallocate(cPPRx_0)
+   if (allocated(cPPRy_0)) deallocate(cPPRy_0)
+   if (allocated(cPPRz_0)) deallocate(cPPRz_0)
+   if (allocated(Norm1)) deallocate(Norm1)
+   if (allocated(cTnn_0)) deallocate(cTnn_0)
+   if (allocated(cTnn_c)) deallocate(cTnn_c)
+   nullify(x1, y1, z1)
+end subroutine construct_complex_Hamiltonian
+
+
+subroutine momentum_matrix_nonorth(C, Ei, XH, XS, conv)
+   ! Momentum matrix elements in the eigenbasis of the generalised eigenproblem H c = eps S c:
+   !    P_nm = conv * [ (C^+ XH C)_nm - (eps_n + eps_m)/2 * (C^+ XS C)_nm ],   C^+ S C = 1
+   ! XH = i x H, XS = i x S in the orbital basis (Hermitian). On exit XH is overwritten by P (kg*m/s if conv = m_e/hbar * e * 1e-10).
+   complex, dimension(:,:), intent(in) :: C         ! eigenvectors in the original (non-orthogonal) basis, S-normalised, columns = states
+   real(8), dimension(:), intent(in) :: Ei          ! eigenvalues [eV], same order as the columns of C
+   complex, dimension(:,:), intent(inout) :: XH
+   complex, dimension(:,:), intent(in) :: XS
+   real(8), intent(in) :: conv
+   !-------------------------------
+   complex, dimension(:,:), allocatable :: Cd, A, B
+   integer :: n, m, N0
+
+   N0 = size(C,1)
+   allocate(Cd(N0,N0), A(N0,N0), B(N0,N0))
+   Cd = conjg(transpose(C))
+   A = matmul(Cd, matmul(XH, C))      ! (replace by zgemm / mkl_matrix_mult_c if speed matters: 4 products of size N0 each)
+   B = matmul(Cd, matmul(XS, C))
+   do m = 1, N0
+      do n = 1, N0
+         XH(n,m) = CMPLX(conv, 0.0d0) * ( A(n,m) - CMPLX(0.5d0*(Ei(n) + Ei(m)), 0.0d0)*B(n,m) )
+      enddo
+   enddo
+   deallocate(Cd, A, B)
+end subroutine momentum_matrix_nonorth
+
+
+
+subroutine construct_complex_Hamiltonian_OLD(numpar, Scell, NSC, H_non, CHij, Ei, ksx, ksy, ksz, &
+            Err, cPRRx, cPRRy, cPRRz, Sij, CSij_out, cTnn, CH_non)
+   type (Numerics_param), intent(inout) :: numpar ! numerical parameters, including drude-function
+   type(Super_cell), dimension(:), intent(in), target :: Scell  ! supercell with all the atoms as one object
+   integer, intent(in) :: NSC ! number of supercell
+   real(8), dimension(:,:), intent(in) :: H_non	! Non-diagonalized real hamiltonian, must be provided
+   complex, dimension(:,:), intent(out), allocatable :: CHij	! complex hamiltonian, to be constructed
+   real(8), dimension(:), intent(inout), allocatable :: Ei	! [eV] current energy levels at the selected k point
+   real(8), intent(in) ::  ksx, ksy, ksz	! k point [relative coordinates]
+   type(Error_handling), intent(inout), optional :: Err	! error save
+   complex, dimension(:,:), intent(out), allocatable, optional :: cPRRx, cPRRy, cPRRz  ! effective momentum operators
+   real(8), dimension(:,:), intent(in), optional :: Sij	   ! real overlap matrix of the nonorthogonal hamiltonian, must be provided for nonorthogonal case
+   complex, dimension(:,:), intent(out), allocatable, optional :: CSij_out  ! complex overlap matrix of the nonorthogonal hamiltonian, to be created
+   real(8), dimension(:,:,:,:), intent(out), allocatable, optional :: cTnn ! kinetic energy-related operators
+   complex, dimension(:,:), intent(out), allocatable, optional :: CH_non    ! nondiagonalized complex Hamiltonian
+   !-------------------------------------------------------------------------------
+   !complex(8), dimension(:,:), allocatable :: CHij_temp, CHij_non, CSij_save, CHij_orth, CWF_orth, cPPRx_0, cPPRy_0, cPPRz_0, CSij
+   !complex(8), dimension(:,:,:,:), allocatable :: cTnn_0, cTnn_c
+   !complex(8) :: expfac, SH_1
+   complex, dimension(:,:), allocatable :: CHij_temp, CHij_non, CSij_save, CHij_orth, CWF_orth, cPPRx_0, cPPRy_0, cPPRz_0, CSij
+   complex, dimension(:,:,:,:), allocatable :: cTnn_0, cTnn_c
+   complex :: expfac, SH_1
+   real(8), dimension(:), allocatable :: Norm1
+   real(8), dimension(3,3,3,3), target :: distances_to_image_cells
+   integer :: Nsiz, j, nat, m, atom_2, i, j1, l, i1, k, norb, n, nn, cell_x, cell_y, cell_z, Thread_num
+   real(8), dimension(3,3) :: k_supce   ! reciprocal supercell vectors
+   real(8) :: temp, kx, ky, kz, zb(3), R, x, y, z
+   real(8), target :: nol, dx, dy, dz
+   real(8), pointer :: x1, y1, z1
+   character(200) :: Error_descript
+
+   nol = 0.0d0
+   Error_descript = ''
+   nat = size(Scell(NSC)%MDatoms) ! number of atoms
+   Nsiz = size(Scell(NSC)%Ha,1) ! total number of orbitals
+   norb =  Nsiz/nat ! orbitals per atom
+
+   !Thread_num = OMP_GET_THREAD_NUM()
+   !print*, 'Test 0 [construct_complex_Hamiltonian] #', Thread_num
+
+
+   ! Allocate complex parameters:
+   if (.not.allocated(CHij)) allocate(CHij(Nsiz,Nsiz))
+   CHij = cmplx(0.0d0,0.0d0)	! to start with
+   if (.not.allocated(CHij_temp)) allocate(CHij_temp(Nsiz,Nsiz))
+   if (.not.allocated(CHij_non)) allocate(CHij_non(Nsiz,Nsiz))
+   CHij_non = cmplx(0.0d0,0.0d0)	! to start with
+   CHij_temp = cmplx(0.0d0,0.0d0)	! to start with
+   if (.not.allocated(CHij_orth)) allocate(CHij_orth(Nsiz,Nsiz))  ! orthogonalized Hamiltonian
+   CHij_orth = cmplx(0.0d0,0.0d0)	! to start with
+   !select case (abs(numpar%optic_model))
+   !case (4:5) ! Graf-Vogl or Kubo-Greenwood
+   if (numpar%do_kappa .or. (abs(numpar%optic_model) == 4) .or. (abs(numpar%optic_model) == 5)) then ! if requested
+      if (.not.allocated(CWF_orth)) allocate(CWF_orth(Nsiz,Nsiz), source = cmplx(0.0d0,0.0d0))  ! orthogonalized Hamiltonian
+      if (.not.allocated(Norm1)) allocate(Norm1(Nsiz), source = 0.0d0)  ! normalization of WF
+      if (.not.allocated(cPPRx_0)) allocate(cPPRx_0(Nsiz,Nsiz), source = cmplx(0.0d0,0.0d0))  ! temporary
+      if (.not.allocated(cPPRy_0)) allocate(cPPRy_0(Nsiz,Nsiz), source = cmplx(0.0d0,0.0d0))  ! temporary
+      if (.not.allocated(cPPRz_0)) allocate(cPPRz_0(Nsiz,Nsiz), source = cmplx(0.0d0,0.0d0))  ! temporary
+      if (present(cTnn)) then
+         if (.not.allocated(cTnn_0)) allocate(cTnn_0(Nsiz,Nsiz,3,3), source = cmplx(0.0d0,0.0d0))  ! temporary
+         if (.not.allocated(cTnn_c)) allocate(cTnn_c(Nsiz,Nsiz,3,3), source = cmplx(0.0d0,0.0d0))  ! temporary
+      endif
+   end if
+
+   if (.not.allocated(CSij_save)) allocate(CSij_save(Nsiz,Nsiz), source=cmplx(0.0d0,0.0d0))
+   if (present(Sij)) then   ! it is nonorthogonal case:
+      if (.not.allocated(CSij)) allocate(CSij(Nsiz,Nsiz))
+      CSij = cmplx(0.0d0,0.0d0)	! to start with
+      ! Diagonals are 1:
+      do i = 1, Nsiz
+         CSij(i,i) = cmplx(1.0d0,0.0d0)
+      enddo
+   endif
+   if (present(CSij_out)) then
+      if (.not.allocated(CSij_out)) allocate(CSij_out(Nsiz,Nsiz))
+      CSij_out = cmplx(0.0d0,0.0d0)	! to start with
+      ! Diagonals are 1:
+      do i = 1, Nsiz
+         CSij_out(i,i) = cmplx(1.0d0,0.0d0)
+      enddo
+   endif
+
+   ! Get reciprocal vectors:
+   call Reciproc(Scell(NSC)%supce, k_supce) ! create reciprocal super-cell, module "Algebra_tools"
+   call Convert_reciproc_rel_to_abs(ksx, ksy, ksz, k_supce, kx, ky, kz) ! get absolute k-values, molue "Atomic_tools"
+
+   ! Get distances to image cells:
+   do i = 1, 3 ! x
+      zb(1) = dble(i-2) ! -1:1
+      do j = 1, 3 ! y
+         zb(2) = dble(j-2) ! -1:1
+         do k = 1, 3 ! z
+            zb(3) = dble(k-2) ! -1:1
+            ! Get the distance to the replica of an atom #1 in the emage cell:
+            call distance_to_given_cell(Scell, NSC, Scell(NSC)%MDAtoms, zb, 1, 1, R, x, y, z)  ! module "Atomic_tools"
+            ! Save it into an array:
+            distances_to_image_cells(i,j,k,1) = x
+            distances_to_image_cells(i,j,k,2) = y
+            distances_to_image_cells(i,j,k,3) = z
+         enddo ! k
+      enddo ! j
+   enddo ! i
+
+
+   ! 1) Construct complex Hamiltonian and overlap:
+!    !$omp parallel
+!    !$omp do schedule(dynamic) private(j, m, atom_2, i, x1, y1, z1, R, cell_x, cell_y, cell_z, expfac, j1, l, i1, k)
+   do j = 1,nat   ! all atoms
+      m = Scell(NSC)%Near_neighbor_size(j)
+      do atom_2 = 0,m ! do only for atoms close to that one
+         if (atom_2 == 0) then
+            i = j
+            x1 => nol
+            y1 => nol
+            z1 => nol
+         else
+            i = Scell(NSC)%Near_neighbor_list(j,atom_2) ! this is the list of such close atoms
+!             x1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,1) ! at this distance, X
+!             y1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,2) ! at this distance, Y
+!             z1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,3) ! at this distance, Z
+
+            ! Find the used image cell indices:
+            !call shortest_distance(Scell(NSC), j, i, R, cell_x=cell_x, cell_y=cell_y, cell_z=cell_z) ! module "Atomic_tools"
+            call shortest_distance(Scell(NSC), i, j, R, cell_x=cell_x, cell_y=cell_y, cell_z=cell_z) ! module "Atomic_tools"
+            ! convert from cell index to array index:
+            cell_x = cell_x+2
+            cell_y = cell_y+2
+            cell_z = cell_z+2
+            ! get the distance to the given cell:
+            x1 => distances_to_image_cells(cell_x,cell_y,cell_z,1)
+            y1 => distances_to_image_cells(cell_x,cell_y,cell_z,2)
+            z1 => distances_to_image_cells(cell_x,cell_y,cell_z,3)
+         endif ! (atom_2 .EQ. 0)
+
+         if ((abs(kx) < 1.0d-14) .AND. (abs(ky) < 1.0d-14) .AND. (abs(kz) < 1.0d-14)) then
+            expfac = cmplx(1.0d0,0.0d0)
+         else
+            expfac = exp(g_CI*cmplx(kx*x1 + ky*y1 + kz*z1,0.0d0))
+         endif
+
+         do j1 = 1,norb ! all orbitals
+            l = (j-1)*norb+j1
+            do i1 = 1,norb ! all orbitals
+               k = (i-1)*norb+i1
+
+               !if ( abs(H_non(k,l)) < 1.0d-16 ) then ! too small, nullify it
+               !   CHij_temp(k,l) = CMPLX(0.0d0,0.0d0)
+               !else ! normal
+                  CHij_temp(k,l) = CMPLX(H_non(k,l),0.0d0)*expfac
+               !endif
+
+               ! Consistency checks:
+               if ((isnan(real(CHij_temp(k,l)))) .OR. isnan(aimag(CHij_temp(k,l)))) then
+                  Error_descript = 'CHij_temp ISNAN in construct_complex_Hamiltonian'
+                  if (present(Err)) call Save_error_details(Err, 6, Error_descript)
+                  print*, trim(adjustl(Error_descript))
+                  print*, i, j, k, l, CHij_temp(k,l)
+               endif
+               if (k < l) then ! check if it's Hermitian via conjugate transpose:
+                  if ( ( abs(real(CHij_temp(k,l)) - real(CHij_temp(l,k))) > 1.0d-10 ) .or. &
+                       ( abs(aimag(CHij_temp(k,l)) - aimag(conjg(CHij_temp(l,k)))) > 1.0d-10 ) ) then
+                     Error_descript = 'CHij_temp is non-Hermitian in construct_complex_Hamiltonian'
+                     if (present(Err)) call Save_error_details(Err, 6, Error_descript)
+                     print*, trim(adjustl(Error_descript))
+                     print*, i, j, k, l, CHij_temp(k,l), CHij_temp(l,k)
+                  endif
+               endif
+
+               if (present(Sij)) then
+                  CSij(k,l) = CMPLX(Sij(k,l),0.0d0)*expfac
+                  if ( abs(real(CSij(k,l))) < 1.0d-15 ) then ! too small, nullify it
+                     CSij(k,l) = CMPLX( 0.0d0, aimag(CSij(k,l)) )
+                  endif
+                  if ( abs(aimag(CSij(k,l))) < 1.0d-15 ) then ! too small, nullify it
+                     CSij(k,l) = CMPLX( real(CSij(k,l)), 0.0d0 )
+                  endif
+
+                  ! Consistency checks:
+                  if ((isnan(real(CSij(k,l)))) .OR. isnan(aimag(CSij(k,l)))) then
+                     Error_descript = 'CSij ISNAN in construct_complex_Hamiltonian'
+                     if (present(Err)) call Save_error_details(Err, 6, Error_descript)
+                     print*, trim(adjustl(Error_descript))
+                     print*, i, j, k, l, CSij(k,l)
+                  endif
+                  if (k < l) then ! check if it's Hermitian via conjugate transpose:
+                     if ( ( abs(real(CSij(k,l)) - real(CSij(l,k))) > 1.0d-10 ) .or. &
+                          ( abs(aimag(CSij(k,l)) - aimag(conjg(CSij(l,k)))) > 1.0d-10 ) ) then
+                        Error_descript = 'CSij is non-Hermitian in construct_complex_Hamiltonian'
+                        if (present(Err)) call Save_error_details(Err, 6, Error_descript)
+                        print*, trim(adjustl(Error_descript))
+                        print*, i, j, k, l, CSij(k,l), CSij(l,k)
+                     endif
+                  endif ! (k < l)
+               endif ! (present(Sij))
+            enddo ! i1
+         enddo ! j1
+      enddo ! atom_2
+   enddo ! j
+!    !$omp end do
+!    !$omp end parallel
+
+   if (present(CSij_out)) then ! overlap matrix
+      if (present(Sij)) then ! this matrix was used to construct complex overlap
+         CSij_out = CSij ! output
+
+         ! testing:
+         !do i = 1, Nsiz
+         !   print*, 'S', i, CSij_out(i,i), Sij(i,i)
+         !enddo ! i
+         !pause 'CSij_out 1'
+      endif
+   endif
+
+   ! Temporarily save nonorthogonal Hamiltonian and overlap matrix:
+   CHij_non = CHij_temp
+
+   if (present(CH_non)) then
+      allocate(CH_non(size(CHij_non,1), size(CHij_non,2)))
+      CH_non = CHij_non
+   endif
+
+   if (present(Sij)) then  ! nonorthogonal
+      CSij_save = CSij
+      !select case (abs(numpar%optic_model))
+      !case (2)   ! Trani
+      if (abs(numpar%optic_model) == 2) then
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei, CSij)    ! below
+      !case (4:5)   ! Graf-Vogl or KG
+      elseif (numpar%do_kappa .or. (abs(numpar%optic_model) == 4) .or. (abs(numpar%optic_model) == 5)) then ! if requested
+         !call diagonalize_complex8_Hamiltonian(numpar, CHij_temp, Ei, CSij, CHij_orth, CWF_orth)    ! below
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei, CSij, CHij_orth, CWF_orth)    ! below
+      elseif (numpar%save_DOS .and. ((abs(ksx) > 1.0d-14) .or. (abs(ksy) > 1.0d-14) .or. (abs(ksz) > 1.0d-14))) then
+         ! DOS on a k-point grid: the eigenvalues and eigenvectors at THIS k point are needed:
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei, CSij)    ! below
+      else  ! gamma point, no need to diagonalize
+         if (.not.allocated(Ei)) then
+            allocate(Ei(size(Scell(NSC)%Ei)), source=Scell(NSC)%Ei)
+         else
+            Ei = Scell(NSC)%Ei
+         endif
+         !CHij_temp = Scell(NSC)%Hij
+      end if
+   else  ! orthogonal
+      CSij_save = 0.0d0 ! exclude nonorthogonal contribution
+      !select case (abs(numpar%optic_model))
+      !case (2)   ! Trani
+      if (abs(numpar%optic_model) == 2) then
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei)    ! below
+      !case (4:5)  ! Graf-Vogl or KG
+      elseif (numpar%do_kappa .or. (abs(numpar%optic_model) == 4) .or. (abs(numpar%optic_model) == 5)) then ! if requested
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei, CHij_orth=CHij_orth, CWF_orth=CWF_orth)    ! below
+         !CWF_orth = TRANSPOSE(CWF_orth)   ! test
+      elseif (numpar%save_DOS .and. ((abs(ksx) > 1.0d-14) .or. (abs(ksy) > 1.0d-14) .or. (abs(ksz) > 1.0d-14))) then
+         ! DOS on a k-point grid: the eigenvalues and eigenvectors at THIS k point are needed:
+         call diagonalize_complex_Hamiltonian(numpar, CHij_temp, Ei)    ! below
+      else  ! gamma point, no need to diagonalize
+         if (.not.allocated(Ei)) then
+            allocate(Ei(size(Scell(NSC)%Ei)), source=Scell(NSC)%Ei)
+         else
+            Ei = Scell(NSC)%Ei
+         endif
+         !CHij_temp = Scell(NSC)%Hij
+      end if
+   endif
+   CHij = CHij_temp ! save for output
+
+   ! Check the CWF:
+   do i = 1, size(CHij,1)
+      do j = 1, size(CHij,2)
+         if ( isnan(real(CHij(i,j))) ) then
+            print*, 'Problem in construct_complex_Hamiltonian: CHij=', CHij(i,j), i, j
+         endif
+         if ( isnan(aimag(CHij(i,j))) ) then
+            print*, 'Problem in construct_complex_Hamiltonian: CHij=', CHij(i,j), i, j
+         endif
+         if ( abs(real(CHij(i,j))) > 1.0d16 ) then
+            print*, 'Problem in construct_complex_Hamiltonian: CHij=', CHij(i,j), i, j
+         endif
+         if ( abs(aimag(CHij(i,j))) > 1.0d16 ) then
+            print*, 'Problem in construct_complex_Hamiltonian: CHij=', CHij(i,j), i, j
+         endif
+      enddo ! j
+   enddo ! i
+
+   !---------------------------------------
+   ! Effective momentum operators:
+   !select case (abs(numpar%optic_model))
+   !case (2)  ! create matrix element for Trani method
+   if (abs(numpar%optic_model) == 2) then
+      if (.not.allocated(cPRRx)) allocate(cPRRx(Nsiz,Nsiz))
+      if (.not.allocated(cPRRy)) allocate(cPRRy(Nsiz,Nsiz))
+      if (.not.allocated(cPRRz)) allocate(cPRRz(Nsiz,Nsiz))
+      cPRRx = cmplx(0.0d0,0.0d0)	! to start with
+      cPRRy = cmplx(0.0d0,0.0d0)	! to start with
+      cPRRz = cmplx(0.0d0,0.0d0)	! to start with
+      ! Optical matrix elements for non-orthogonal TB are taken from:
+      ! arXiv:1805.08918v1 -- https://128.84.21.199/abs/1805.08918
+!       !$omp parallel
+!       !$omp do private(j, m, atom_2, i, x1, y1, z1, j1, l, i1, k, SH_1)
+      do j = 1,nat	! all atoms
+         m = Scell(NSC)%Near_neighbor_size(j)
+         do atom_2 = 0,m ! do only for atoms close to that one
+            if (atom_2 == 0) then
+               i = j
+            else
+               i = Scell(NSC)%Near_neighbor_list(j,atom_2) ! this is the list of such close atoms
+               x1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,1)	! at this distance, X
+               y1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,2)	! at this distance, Y
+               z1 => Scell(NSC)%Near_neighbor_dist(j,atom_2,3)	! at this distance, Z
+            endif ! (atom_2 .EQ. 0)
+
+            if (i > 0) then
+               do j1 = 1,norb	! all orbitals for sp3d5
+                  l = (j-1)*norb+j1
+                  do i1 = 1,norb	! all orbitals for sp3d5
+                     k = (i-1)*norb+i1
+                     if (i == j) then ! contribution of the same atom, according to Trani:
+
+                        if (j1 == i1) then
+                           ! Skip the same orbital, no overlap
+                        else
+
+                           ! [1] Nonorthogonal expression:
+                           !SH_1 = CMPLX(0.27d0,0.0d0) * (CHij_non(k,l) - CMPLX(Ei(k),0.0d0)*CSij_save(k,l))
+                           SH_1 = CMPLX(0.27d0,0.0d0) * (CHij_non(k,l) - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)) ! to test
+
+                           !SH_1 = DCMPLX(1.50d0,0.0d0) * (CHij_non(k,l) - DCMPLX(Ei(k),0.0d0)*CSij_save(k,l))
+
+                           cPRRx(k,l) = SH_1
+                           cPRRy(k,l) = SH_1
+                           cPRRz(k,l) = SH_1
+                        endif
+
+                     else  ! different atoms at distance {x,y,z}:
+                        SH_1 = CHij_non(k,l)
+                        if (present(Sij)) then ! nonorthogonal Hamiltonian:
+                           ! [1] Nonorthogonal expression:
+                           !SH_1 = SH_1 - CMPLX(Ei(k),0.0d0)*CSij_save(k,l)  ! Correct
+                           SH_1 = SH_1 - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)  ! to test
+                        endif
+
+                        cPRRx(k,l) = CMPLX(x1,0.0d0)*SH_1
+                        cPRRy(k,l) = CMPLX(y1,0.0d0)*SH_1
+                        cPRRz(k,l) = CMPLX(z1,0.0d0)*SH_1
+                     endif
+                     if (dble(cPRRx(k,l)) .GT. 1d10) write(*,'(i5,i5,es,es, es,es, es,es, es, es)') i, j, cPRRx(k,l),  CHij_non(k,l), CSij_save(k,l),  Ei(k), x1
+                     if (dble(cPRRy(k,l)) .GT. 1d10) print*, i, j, cPRRy(k,l)
+                     if (dble(cPRRz(k,l)) .GT. 1d10) print*, i, j, cPRRz(k,l)
+                  enddo ! i1
+               enddo ! j1
+            endif ! (i > 0)
+         enddo ! atom_2
+      enddo ! j
+!       !$omp end do
+!       !$omp end parallel
+
+      ! Normalization factors:
+      ASSOCIATE (ARRAY => Scell(NSC)%TB_Hamil(:,:))
+      select type(ARRAY)
+      type is (TB_H_Pettifor)
+         temp = 1.0d0
+      type is (TB_H_Molteni)
+         temp = 1.0d0
+      type is (TB_H_Fu)
+         temp = 1.0d0
+      type is (TB_H_NRL)
+         temp = 0.5d0   ! factor of 2 missing somewhere...
+      type is (TB_H_DFTB)
+         temp = 0.5d0   ! factor of 2 missing somewhere...
+      type is (TB_H_3TB)
+         temp = 1.0d0
+      type is (TB_H_xTB)
+         temp = 1.0d0
+      end select
+      END ASSOCIATE
+      cPRRx = cPRRx * temp
+      cPRRy = cPRRy * temp
+      cPRRz = cPRRz * temp
+
+   !---------------------------------------
+   !case (4:5) ! Graf-Vogl or Kubo-Greenwood
+   elseif (numpar%do_kappa .or. (abs(numpar%optic_model) == 4) .or. (abs(numpar%optic_model) == 5)) then ! if requested
+      if (.not.allocated(cPRRx)) allocate(cPRRx(Nsiz,Nsiz))
+      if (.not.allocated(cPRRy)) allocate(cPRRy(Nsiz,Nsiz))
+      if (.not.allocated(cPRRz)) allocate(cPRRz(Nsiz,Nsiz))
+      if (present(cTnn)) then
+         if (.not.allocated(cTnn)) allocate(cTnn(Nsiz,Nsiz,3,3), source = 0.0d0)
+      endif
+      cPRRx = cmplx(0.0d0,0.0d0)	! to start with
+      cPRRy = cmplx(0.0d0,0.0d0)	! to start with
+      cPRRz = cmplx(0.0d0,0.0d0)	! to start with
+
 !       !$omp parallel
 !       !$omp do private(j, m, atom_2, i, x1, y1, z1, dx, dy, dz, j1, l, i1, k, SH_1, n, nn)
       do j = 1,nat   ! all atoms
@@ -3279,9 +3939,7 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
    if (allocated(cTnn_0)) deallocate(cTnn_0)
    if (allocated(cTnn_c)) deallocate(cTnn_c)
    nullify(x1, y1, z1)
-end subroutine construct_complex_Hamiltonian
-
-
+end subroutine construct_complex_Hamiltonian_OLD
 
 
 
