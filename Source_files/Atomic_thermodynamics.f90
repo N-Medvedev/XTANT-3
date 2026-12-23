@@ -223,9 +223,9 @@ subroutine get_atomic_distribution(numpar, Scell, NSC, matter, Emax_in, dE_in)
    call atomic_entropy(Scell(NSC)%Ea_grid, Scell(NSC)%fa_eq, Scell(NSC)%Sa_eq_num)  ! module "Atomic_thermodynamics"
    ! and analytical maxwell:
    Scell(NSC)%Sa_eq = Maxwell_entropy(Scell(NSC)%TaeV)   ! module "Atomic_thermodynamics"
-   ! 2) Configurational (potential energy) contribution:
+   ! 2) Configurational (potential energy) contribution (VERY APPROXIMATE!):
    call atomic_entropy(Scell(NSC)%Ea_pot_grid, Scell(NSC)%fa_pot, Scell(NSC)%Sa_conf)  ! module "Atomic_thermodynamics"
-   ! 3) Total (kinetic+potential energy) contribution:
+   ! 3) Total (kinetic+potential energy) contribution (VERY APPROXIMATE!):
    call atomic_entropy(Scell(NSC)%Ea_tot_grid, Scell(NSC)%fa_tot, Scell(NSC)%Sa_tot)  ! module "Atomic_thermodynamics"
 
    ! Various definitions of atomic temperatures:

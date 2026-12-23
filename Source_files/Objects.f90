@@ -723,7 +723,7 @@ type Super_cell
    real(8) :: Q		! mean unballanced charge per atom: <Ne_emit/Na>
 
    ! Various temperatures (not all of them make a lot of sense):
-   real(8) :: Ta_var(11)     ! [K] various definition of temperature: kinetic, configurational, etc.
+   real(8) :: Ta_var(14)     ! [K] various definition of temperature: kinetic, configurational, etc.
    ! Ta_var(1) kinetic temperature
    ! Ta_var(2) "entropic" kinetic temperature (not useful)
    ! Ta_var(3) kinetic temperature from numerical distribution (for cross-checking)
@@ -731,10 +731,14 @@ type Super_cell
    ! Ta_var(5) "potential" temperature (not useful)
    ! Ta_var(6) virial temperature
    ! Ta_var(7) Configurational-sine: B=r^n*sin^2(Pi*l*s) : for n,l (not useful)
-   ! Ta_var(8) 2T-Configurational-Rugh
-   ! Ta_var(9) 1T-Configurational-Rugh
+   ! Ta_var(8) 2T-Configurational-Rugh (alpha = 1/2)
+   ! Ta_var(9) 1T-Configurational-Rugh (alpha = 0)
    ! Ta_var(10) Attractive part of Configurational-Rugh
    ! Ta_var(11) Repulsive part of Configurational-Rugh
+   ! Ta_var(12) 2T-Configurational-Rugh (alpha = 1)
+   ! Ta_var(13) 1T-Hypoerconfigurational (alpha = 0)
+   ! Ta_var(14) 2T-Hypoerconfigurational (alpha = 1)
+
    real(8) :: Te, Ta, Tconf, Tconf2   ! [K] temperature of electrons, kinetic temperature of atoms, (configurational Ta)
    real(8) :: Ta_init   ! desired initial atomic temperature [K] (as defined in the input file)
    real(8) :: Ta_r_var(6)   ! [K] dimension-resolved temperatures along X,Y,Z

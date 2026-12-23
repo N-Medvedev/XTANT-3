@@ -5286,6 +5286,7 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
    real(8), dimension(:,:), allocatable :: Frep, Fatr, dFrep, dFatr	! forces and derivatives [eV/A], [eV/A^2]
    real(8) :: Tconf, Tconf1, F_sum, dF_sum, acc(3), Ftest(3), dF_temp, Te, F_sum2, dF_sum2, T_NPH
    real(8) :: F_sum_rep, F_sum_att, dF_sum_rep, dF_sum_att
+   real(8) :: alpha, beta     ! split coefficient between ions and electrons
    integer :: Nat, i, NSC
    real(8), pointer :: Mass
 
@@ -5314,7 +5315,7 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
 
 
    !-----------------------------------------------
-   ! Save single-temperature (Ta == Te) versions of configurational temrpeautre,
+   ! 2) Save single-temperature (Ta == Te) versions of configurational temrperature (alpha = 0),
    ! its separate repulsive and attractive parts:
    F_sum_rep = SUM( Frep(1,:)*F(1,:) + Frep(2,:)*F(2,:) + Frep(3,:)*F(3,:) )
    F_sum_att = SUM( Fatr(1,:)*F(1,:) + Fatr(2,:)*F(2,:) + Fatr(3,:)*F(3,:) )
@@ -5323,7 +5324,7 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
    F_sum = SUM( F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:) )
    dF_sum = SUM( (dF(1,:) + dF(2,:) + dF(3,:)) )
 
-   ! 1T-Configurational-Rugh:
+   ! 1T-Configurational-Rugh (alpha = 0):
    Scell(1)%Ta_var(9) = F_sum/dF_sum/g_kb_EV
    ! Attractive part of Configurational-Rugh:
    Scell(1)%Ta_var(10) = F_sum_att/dF_sum_att/g_kb_EV
@@ -5335,18 +5336,18 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
 !    write(*,'(a,f,a,f,a,f,a,f)') 'Trep [K]=', F_sum_rep/dF_sum_rep/g_kb_EV, ' Tatt [K]=', F_sum_att/dF_sum_att/g_kb_EV, &
 !            ' Tconf [K]=', F_sum/dF_sum/g_kb_EV, ' Tkin [K]=', Scell(NSC)%Ta
 
-
-   !-----------------------------------------------
-   ! 2) Configurational temperature (B=F) derived definition for Ta /= Te:
-   F_sum = SUM( (Frep(1,:) + 0.5d0*Fatr(1,:))*F(1,:) + (Frep(2,:) + 0.5d0*Fatr(2,:))*F(2,:) + (Frep(3,:) + 0.5d0*Fatr(3,:))*F(3,:) )
+   ! 2.a) Configurational temperature (B=F) derived definition for Ta /= Te (alpha = 1/2):
+   alpha = 0.5d0
+   beta = 1.0d0 - alpha
+   !F_sum = SUM( (Frep(1,:) + 0.5d0*Fatr(1,:))*F(1,:) + (Frep(2,:) + 0.5d0*Fatr(2,:))*F(2,:) + (Frep(3,:) + 0.5d0*Fatr(3,:))*F(3,:) )
+   F_sum = SUM( (Frep(1,:) + beta*Fatr(1,:))*F(1,:) + (Frep(2,:) + beta*Fatr(2,:))*F(2,:) + (Frep(3,:) + beta*Fatr(3,:))*F(3,:) )
 
    dF_temp = dF_sum
    ! Make sure the case of Te<<Egap in dielectrics makes some sense:
    Te = max( Scell(1)%TeeV, 0.1d0*Scell(1)%E_gap ) ! exclude Te->0
 
-   !dF_sum = dF_temp + 0.5d0*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Scell(1)%TeeV
-   !dF_sum = dF_temp + 0.5d0*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Te
-   dF_sum = dF_temp - 0.5d0*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Te
+   !dF_sum = dF_temp - 0.5d0*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Te
+   dF_sum = dF_temp - alpha*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Te
 
    if (abs(dF_sum) <= abs(F_sum) * 1.0d-10) then ! undifined, or infinite
       Tconf = 0.0d0  ! [K]
@@ -5354,7 +5355,27 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
       Tconf = F_sum / dF_sum    ! [eV]
       Tconf = Tconf*g_kb	! [eV] -> [K]
    endif
-   Scell(1)%Tconf = Tconf     ! Two-temperature configurational temperature
+   Scell(1)%Tconf = Tconf     ! Two-temperature configurational temperature (alpha = 1/2)
+
+   ! 2.b) Configurational temperature (B=F) derived definition for Ta /= Te (alpha = 1.0):
+   alpha = 1.0d0
+   beta = 1.0d0 - alpha
+   F_sum = SUM( (Frep(1,:) + beta*Fatr(1,:))*F(1,:) + (Frep(2,:) + beta*Fatr(2,:))*F(2,:) + (Frep(3,:) + beta*Fatr(3,:))*F(3,:) )
+
+   dF_temp = dF_sum
+   ! Make sure the case of Te<<Egap in dielectrics makes some sense:
+   Te = max( Scell(1)%TeeV, 0.1d0*Scell(1)%E_gap ) ! exclude Te->0
+
+   !dF_sum = dF_temp - 0.5d0*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Te
+   dF_sum = dF_temp - alpha*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Te
+
+   if (abs(dF_sum) <= abs(F_sum) * 1.0d-10) then ! undifined, or infinite
+      Tconf = 0.0d0  ! [K]
+   else  ! defined:
+      Tconf = F_sum / dF_sum    ! [eV]
+      Tconf = Tconf*g_kb	! [eV] -> [K]
+   endif
+   Scell(1)%Ta_var(12) = Tconf     ! Two-temperature configurational temperature (alpha = 1)
 
 !     Testing various tempreatures definitions:
 !    write(*,'(6(a,g0))') 'Trep [K]=', F_sum_rep/dF_sum_rep/g_kb_EV, ' Tatt [K]=', F_sum_att/dF_sum_att/g_kb_EV, &
@@ -5363,7 +5384,7 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
    !write(*,'(a,f,f,f,f)') '2:', F_sum, dF_temp, 0.5d0*SUM( F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:) ) / Scell(1)%TeeV, Tconf
 
    !-----------------------------------------------
-   ! 3) Hyperconfigurational (second moment configurational) temperature (B=F^2*F) for Ta /= Te:
+   ! 3) Hyperconfigurational (second moment configurational) temperature (B=F^2*F) for Ta /= Te (alpha=1/2):
    F_sum2 = SUM( (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) * &
                ( (Frep(1,:) + 0.5d0*Fatr(1,:))*F(1,:) + (Frep(2,:) + 0.5d0*Fatr(2,:))*F(2,:) + (Frep(3,:) + 0.5d0*Fatr(3,:))*F(3,:) ) )
 
@@ -5385,6 +5406,50 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
       Scell(1)%Tconf2 = F_sum2 / dF_sum2    ! [eV]
       Scell(1)%Tconf2 = Scell(1)%Tconf2*g_kb	! [eV] -> [K]
    endif
+
+   ! 3.a) Hyperconfigurational (second moment configurational) temperature (B=F^2*F) for Ta = Te (alpha=0):
+   alpha = 0.0d0
+   beta = 1.0d0 - alpha
+   F_sum2 = SUM( (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) * &
+               ( (Frep(1,:) + beta*Fatr(1,:))*F(1,:) + (Frep(2,:) + beta*Fatr(2,:))*F(2,:) + (Frep(3,:) + beta*Fatr(3,:))*F(3,:) ) )
+
+   dF_temp = SUM( (3.0d0*F(1,:)*F(1,:) +       F(2,:)*F(2,:) +       F(3,:)*F(3,:)) * dF(1,:) + &
+                  (F(1,:)*F(1,:)       + 3.0d0*F(2,:)*F(2,:) +       F(3,:)*F(3,:)) * dF(2,:) + &
+                  (F(1,:)*F(1,:)       +       F(2,:)*F(2,:) + 3.0d0*F(3,:)*F(3,:)) * dF(3,:) )
+
+   dF_sum2 = dF_temp - alpha*SUM( (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) * &
+                                  (F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:)) ) / Te
+
+
+   if (abs(dF_sum2) <= abs(F_sum2) * 1.0d-10) then ! undifined, or infinite
+      Tconf = 0.0d0  ! [K]
+   else  ! defined:
+      Tconf = F_sum2 / dF_sum2 *g_kb	! [eV] -> [K]
+   endif
+   Scell(1)%Ta_var(13) = Tconf     ! One-temperature hyperconfigurational temperature (alpha = 0)
+
+   ! 3.b) Hyperconfigurational (second moment configurational) temperature (B=F^2*F) for Ta = Te (alpha=1):
+   alpha = 1.0d0
+   beta = 1.0d0 - alpha
+   F_sum2 = SUM( (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) * &
+               ( (Frep(1,:) + beta*Fatr(1,:))*F(1,:) + (Frep(2,:) + beta*Fatr(2,:))*F(2,:) + (Frep(3,:) + beta*Fatr(3,:))*F(3,:) ) )
+
+   dF_temp = SUM( (3.0d0*F(1,:)*F(1,:) +       F(2,:)*F(2,:) +       F(3,:)*F(3,:)) * dF(1,:) + &
+                  (F(1,:)*F(1,:)       + 3.0d0*F(2,:)*F(2,:) +       F(3,:)*F(3,:)) * dF(2,:) + &
+                  (F(1,:)*F(1,:)       +       F(2,:)*F(2,:) + 3.0d0*F(3,:)*F(3,:)) * dF(3,:) )
+
+   dF_sum2 = dF_temp - alpha*SUM( (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) * &
+                                  (F(1,:)*Fatr(1,:) + F(2,:)*Fatr(2,:) + F(3,:)*Fatr(3,:)) ) / Te
+
+
+   if (abs(dF_sum2) <= abs(F_sum2) * 1.0d-10) then ! undifined, or infinite
+      Tconf = 0.0d0  ! [K]
+   else  ! defined:
+      Tconf = F_sum2 / dF_sum2 *g_kb	! [eV] -> [K]
+   endif
+   Scell(1)%Ta_var(14) = Tconf     ! One-temperature hyperconfigurational temperature (alpha = 0)
+
+   !-----------------------------------------------
 
    ! External pressure contribution:
 !    T_NPH = matter%p_ext*(Scell(1)%V * 1e-30) / dble(Nat) / g_e * g_kb  ! [K]
