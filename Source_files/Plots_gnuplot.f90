@@ -2084,15 +2084,31 @@ subroutine gnu_at_temperatures_config(numpar, File_name, file_Ta, t0, t_last, ep
          'Time (fs)', 'Atomic temperature (K)', trim(adjustl(eps_name)), numpar%path_sep, 0)   ! module "Gnuplotting"
 
    if (numpar%path_sep .EQ. '\') then	! if it is Windows
-      write(FN, '(a,es25.16,a,a,a)') 'p [', t0, ':][] "', trim(adjustl(file_Ta)), '" u 1:11 w l lt rgb "blue" lw LW title "2T-Config" ,\'
-      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:13 w l lt rgb "green" lw 2 dashtype "__" title "1T-config" ,\'
-      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:14 w l lt rgb "black" lw LW title "1T-config att" ,\'
-      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:15 w l lt rgb "red" dashtype "_." lw 2 title "1T-config rep" '
+      write(FN, '(a,es25.16,a,a,a)') 'p [', t0, ':][] "', '" u 1:2 w l lt rgb "red" lw LW title "Kin" ,\'
+
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:13 w l lt rgb "blue" lw 2 dashtype "__" title "Config (a=0)" ,\'
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:11 w l lt rgb "purple" lw 2 dashtype "__" title "Config (a=1/2)" ,\'
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:16 w l lt rgb "green" lw 2 dashtype "__" title "config (a=1)" ,\'
+
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:17 w l lt rgb "blue" lw 2 dashtype "_." title "Hyperconf (a=0)" ,\'
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:12 w l lt rgb "purple" lw 2 dashtype "_." title "Hyperconf (a=1/2)" ,\'
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:18 w l lt rgb "green" lw 2 dashtype "_." title "Hyperconf (a=1)" ,\'
+
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:14 w l lt rgb "grey" dashtype "-" lw 2 title "1T-config att" ,\'
+      write(FN, '(a,a,a,i12,a)') '"', trim(adjustl(file_Ta)), '" u 1:15 w l lt rgb "orange" dashtype "-" lw 2 title "1T-config rep" '
    else ! It is linux
-      write(FN, '(a,es25.16,a,a,a)') 'p [', t0, ':][] \"' , trim(adjustl(file_Ta)), '\" u 1:11 w l lt rgb \"blue\" lw \"$LW\" title \"2T-Config\" ,\'
-      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:13 w l lt rgb \"green\" lw 2 dashtype \"__\" title \"1T-config\" ,\'
-      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:14 w l lt rgb \"black\" lw \"$LW\" title \"1T-config att\" ,\'
-      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:15 w l lt rgb \"red\" dashtype \"_.\" lw 2 title \"1T-config rep\" '
+      write(FN, '(a,es25.16,a,a,a)') 'p [', t0, ':][] \"' , trim(adjustl(file_Ta)), '\" u 1:2 w l lt rgb \"red\" lw \"$LW\" title \"Kin\" ,\'
+
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:11 w l lt rgb \"blue\" lw 2 dashtype "__" title \"Config (a=0)\" ,\'
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:11 w l lt rgb \"purple\" lw 2 dashtype "__" title \"Config (a=1/2)\" ,\'
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:13 w l lt rgb \"green\" lw 2 dashtype \"__\" title \"Config (a=1)\" ,\'
+
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:17 w l lt rgb \"blue\" lw 2 dashtype "_." title \"Hyperconf (a=0)\" ,\'
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:12 w l lt rgb \"purple\" lw 2 dashtype "_." title \"Hyperconf (a=1/2)\" ,\'
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:18 w l lt rgb \"green\" lw 2 dashtype \"_.\" title \"Hyperconf (a=1)\" ,\'
+
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:14 w l lt rgb \"grey\" dashtype \"-\" lw 2 title \"1T-config att\" ,\'
+      write(FN, '(a,a,a,i12,a)') '\"', trim(adjustl(file_Ta)), '\" u 1:15 w l lt rgb \"orange\" dashtype \"-\" lw 2 title \"1T-config rep\" '
    endif
    call write_gnuplot_script_ending(numpar, FN, File_name, 1)
    close(FN)

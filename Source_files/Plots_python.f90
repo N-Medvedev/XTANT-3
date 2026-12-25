@@ -2192,45 +2192,56 @@ subroutine Python_plot_config_temperatures(numpar, file_atomic_temperatures, t0,
    File_name  = trim(adjustl(numpar%output_path))//trim(adjustl(numpar%path_sep))//trim(adjustl(script_name))
    open(NEWUNIT=FN, FILE = trim(adjustl(File_name)), action="write", status="replace")
 
-   Nsiz = 8
+   Nsiz = 9
 
    allocate(col_nums(Nsiz), source = 0)
    allocate(col_labels(Nsiz))
    allocate(linestyle(Nsiz))
 
+   i = 1
+   col_nums(i) = 1
+   col_labels(i) = '"Kinetic"'
+   linestyle(i) = '"-"'
 
-   col_nums(1) = 12
-   col_labels(1) = '"config (a=0)"'
-   linestyle(1) = '"-"'
+   i = i + 1
+   col_nums(i) = 12
+   col_labels(i) = '"Config (a=0)"'
+   linestyle(i) = '"--"'
 
-   col_nums(2) = 10
-   col_labels(2) = '"config (a=1/2)"'
-   linestyle(2) = '"--"'
+   i = i + 1
+   col_nums(i) = 10
+   col_labels(i) = '"Config (a=1/2)"'
+   linestyle(i) = '"--"'
 
-   col_nums(3) = 15
-   col_labels(3) = '"config (a=1)"'
-   linestyle(3) = '"-."'
+   i = i + 1
+   col_nums(i) = 15
+   col_labels(i) = '"Config (a=1)"'
+   linestyle(i) = '"--"'
 
-   col_nums(4) = 16
-   col_labels(4) = '"hyperconf (a=0)"'
-   linestyle(4) = '(0, (5, 10))'    ! (loosely dashed)
+   i = i + 1
+   col_nums(i) = 16
+   col_labels(i) = '"Hyperconf (a=0)"'
+   linestyle(i) = '"-."'
 
-   col_nums(5) = 11
-   col_labels(5) = '"hyperconf (a=1/2)"'
-   linestyle(5) = '(0,(5,2,1,2,1,2))'
+   i = i + 1
+   col_nums(i) = 11
+   col_labels(i) = '"Hyperconf (a=1/2)"'
+   linestyle(i) = '"-."'
 
-   col_nums(6) = 17
-   col_labels(6) = '"hyperconf (a=1)"'
-   linestyle(6) = '(0, (3, 5, 1, 5, 1, 5))'     ! (dash-dot-dotted)
+   i = i + 1
+   col_nums(i) = 17
+   col_labels(i) = '"Hyperconf (a=1)"'
+   linestyle(i) = '"-."'
 
+   i = i + 1
+   col_nums(i) = 13
+   col_labels(i) = '"1T-config-att"'
+   linestyle(i) = '":"'
 
-   col_nums(7) = 13
-   col_labels(7) = '"1T-config-att"'
-   linestyle(7) = '(0, (1, 1))'     ! Tightly packed dots
-
-   col_nums(8) = 14
-   col_labels(8) = '"1T-config-rep"'
-   linestyle(8) = '(0, (1, 1, 1, 5))'     ! Pairs of dots separated by a gap
+   i = i + 1
+   col_nums(i) = 14
+   col_labels(i) = '"1T-config-rep"'
+   linestyle(i) = '":"'
 
 
    Plot_name = 'OUTPUT_atomic_temperatures_config'
