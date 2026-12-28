@@ -2673,7 +2673,8 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
    !complex(8) :: expfac, SH_1
    complex, dimension(:,:), allocatable :: CHij_temp, CHij_non, CSij_save, CHij_orth, CWF_orth, cPPRx_0, cPPRy_0, cPPRz_0, CSij
    complex, dimension(:,:,:,:), allocatable :: cTnn_0, cTnn_c
-   complex, dimension(:,:), allocatable :: cSXx, cSXy, cSXz   ! position-weighted overlap operator (non-orthogonal expression)
+   !complex, dimension(:,:), allocatable :: cSXx, cSXy, cSXz   ! position-weighted overlap operator (non-orthogonal expression)
+   complex, dimension(:,:), allocatable :: cSXx, cSXy, cSXz, Sinv_c, HSi_c
    complex :: expfac, SH_1
    real(8), dimension(:), allocatable :: Norm1
    real(8), dimension(3,3,3,3), target :: distances_to_image_cells
@@ -2683,6 +2684,7 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
    real(8), target :: nol, dx, dy, dz
    real(8), pointer :: x1, y1, z1
    logical :: nonorth_P
+   logical :: nonorth_T
    character(200) :: Error_descript
 
    nol = 0.0d0
@@ -2949,6 +2951,11 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
       cPRRx = cmplx(0.0d0,0.0d0)	! to start with
       cPRRy = cmplx(0.0d0,0.0d0)	! to start with
       cPRRz = cmplx(0.0d0,0.0d0)	! to start with
+
+      nonorth_T = (present(Sij) .and. (.not. present(cTnn)))
+      if (nonorth_T) allocate(cSXx(Nsiz,Nsiz), cSXy(Nsiz,Nsiz), cSXz(Nsiz,Nsiz), source = (0.0d0,0.0d0))
+
+
       ! Optical matrix elements for non-orthogonal TB are taken from:
       ! arXiv:1805.08918v1 -- https://128.84.21.199/abs/1805.08918
 !       !$omp parallel
@@ -2975,25 +2982,39 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
                         if (j1 == i1) then
                            ! Skip the same orbital, no overlap
                         else
-
                            ! [1] Nonorthogonal expression:
                            !SH_1 = CMPLX(0.27d0,0.0d0) * (CHij_non(k,l) - CMPLX(Ei(k),0.0d0)*CSij_save(k,l))
-                           SH_1 = CMPLX(0.27d0,0.0d0) * (CHij_non(k,l) - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)) ! to test
+                           !SH_1 = CMPLX(0.27d0,0.0d0) * (CHij_non(k,l) - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)) ! to test
+                           if (nonorth_T) then
+                              SH_1 = CMPLX(0.27d0, 0.0d0) * CHij_non(k,l)
+                              cSXx(k,l) = CMPLX(0.27d0, 0.0d0) * CSij_save(k,l)     ! (intra-atomic S is the unit matrix: zero for k /= l)
+                              cSXy(k,l) = cSXx(k,l)
+                              cSXz(k,l) = cSXx(k,l)
+                           else
+                              SH_1 = CMPLX(0.27d0, 0.0d0) * (CHij_non(k,l) - CMPLX(Ei(l),0.0d0)*CSij_save(k,l))   ! old (cTnn requested)
+                           endif
 
                            !SH_1 = DCMPLX(1.50d0,0.0d0) * (CHij_non(k,l) - DCMPLX(Ei(k),0.0d0)*CSij_save(k,l))
 
                            cPRRx(k,l) = SH_1
                            cPRRy(k,l) = SH_1
                            cPRRz(k,l) = SH_1
-                        endif
+                        endif ! (j1 == i1)
 
                      else  ! different atoms at distance {x,y,z}:
                         SH_1 = CHij_non(k,l)
                         if (present(Sij)) then ! nonorthogonal Hamiltonian:
                            ! [1] Nonorthogonal expression:
                            !SH_1 = SH_1 - CMPLX(Ei(k),0.0d0)*CSij_save(k,l)  ! Correct
-                           SH_1 = SH_1 - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)  ! to test
-                        endif
+                           !SH_1 = SH_1 - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)  ! to test
+                           if (nonorth_T) then
+                              cSXx(k,l) = CMPLX(x1, 0.0d0) * CSij_save(k,l)
+                              cSXy(k,l) = CMPLX(y1, 0.0d0) * CSij_save(k,l)
+                              cSXz(k,l) = CMPLX(z1, 0.0d0) * CSij_save(k,l)
+                           else
+                              SH_1 = SH_1 - CMPLX(Ei(l),0.0d0)*CSij_save(k,l)    ! old
+                           endif
+                        endif ! present(Sij)
 
                         cPRRx(k,l) = CMPLX(x1,0.0d0)*SH_1
                         cPRRy(k,l) = CMPLX(y1,0.0d0)*SH_1
@@ -3009,6 +3030,18 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
       enddo ! j
 !       !$omp end do
 !       !$omp end parallel
+
+
+      if (nonorth_T) then
+         ! orbital-basis operator Q = XH - 1/2 (H S^-1 XS + XS S^-1 H) with S^-1 = C C^+ (C = CHij_temp: S-normalised eigenvectors)
+         allocate(Sinv_c(Nsiz,Nsiz), HSi_c(Nsiz,Nsiz))
+         Sinv_c = matmul(CHij_temp, conjg(transpose(CHij_temp)))
+         HSi_c  = matmul(CHij_non, Sinv_c)                               ! H S^-1   (S^-1 H is its Hermitian conjugate)
+         cPRRx = cPRRx - 0.5d0*( matmul(HSi_c, cSXx) + matmul(cSXx, conjg(transpose(HSi_c))) )
+         cPRRy = cPRRy - 0.5d0*( matmul(HSi_c, cSXy) + matmul(cSXy, conjg(transpose(HSi_c))) )
+         cPRRz = cPRRz - 0.5d0*( matmul(HSi_c, cSXz) + matmul(cSXz, conjg(transpose(HSi_c))) )
+         deallocate(Sinv_c, HSi_c, cSXx, cSXy, cSXz)
+      endif
       
       ! Normalization factors:
       ASSOCIATE (ARRAY => Scell(NSC)%TB_Hamil(:,:))
@@ -3020,9 +3053,17 @@ subroutine construct_complex_Hamiltonian(numpar, Scell, NSC, H_non, CHij, Ei, ks
       type is (TB_H_Fu)
          temp = 1.0d0
       type is (TB_H_NRL)
-         temp = 0.5d0   ! factor of 2 missing somewhere...
+         if (nonorth_T) then
+            temp = 1.0d0
+         else
+            temp = 0.5d0   ! factor of 2 missing somewhere...   (old construction)
+         endif
       type is (TB_H_DFTB)
-         temp = 0.5d0   ! factor of 2 missing somewhere...
+         if (nonorth_T) then
+            temp = 1.0d0
+         else
+            temp = 0.5d0   ! factor of 2 missing somewhere...   (old construction)
+         endif
       type is (TB_H_3TB)
          temp = 1.0d0
       type is (TB_H_xTB)

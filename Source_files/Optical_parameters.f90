@@ -2144,7 +2144,8 @@ subroutine get_Fnn_complex(numpar, Scell, NSC, Ei, Fnnx, Fnny, Fnnz, kx ,ky, kz,
    ! Do the cycle (parallel) calculations:
    do i = Nstart, Nend, N_incr  ! each process does its own part
    !do i = 1, Nsiz ! ensure WF normalization to 1
-      Norm1(i) = SQRT( SUM( conjg(CHij(:,i)) * CHij(:,i) ) )
+      !Norm1(i) = SQRT( SUM( conjg(CHij(:,i)) * CHij(:,i) ) )     ! OLD
+      Norm1(i) = 1.0d0    ! c^+ S c = 1 (non-orthogonal basis); for orthogonal TB the Euclidean norm is 1 anyway
    enddo
    ! Collect information from all processes into the master process, and distribute the final arrays to all processes:
    error_part = 'Error in get_Fnn_complex:'
@@ -2215,7 +2216,8 @@ subroutine get_Fnn_complex(numpar, Scell, NSC, Ei, Fnnx, Fnny, Fnnz, kx ,ky, kz,
    !$omp PARALLEL private(i,nn,n,j)
    !$omp do
    do i = 1, Nsiz ! ensure WF normalization to 1
-      Norm1(i) = SQRT( SUM( conjg(CHij(:,i)) * CHij(:,i) ) )
+      !Norm1(i) = SQRT( SUM( conjg(CHij(:,i)) * CHij(:,i) ) )     ! OLD
+      Norm1(i) = 1.0d0    ! c^+ S c = 1 (non-orthogonal basis); for orthogonal TB the Euclidean norm is 1 anyway
    enddo
    !$omp end do
    !$OMP BARRIER
