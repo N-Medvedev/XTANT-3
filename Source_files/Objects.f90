@@ -745,6 +745,7 @@ type Super_cell
    real(8) :: Ta_conf_run_average(10)     ! [K] laset 10 points of Ta_config for running average
    integer :: Ta_conf_run_average_count = 0     ! number of steps for running average (updated as time progresses)
    real(8) :: Fv  ! <F*v> force-velocity correlator
+   real(8), dimension(:), allocatable :: Fv_part   ! Partial <F*v> force-velocity correlator (different forces)
    real(8), dimension(:), allocatable :: Ta_sub    ! [K] temperatures of different sublattices
    real(8) :: TeeV, TaeV ! [eV] electrons and atoms temperatures
 
@@ -1115,6 +1116,7 @@ type Numerics_param
    logical :: vel_from_file   ! index to mark whether velocities were read from a file or set
    integer :: ind_exact_Ta    ! index for the method of setting atomic temperature: 0=simple sampling; 1=sampling+rescaling to exact Ta
    logical :: print_Fv = .false.  ! flag to printout <Force*velocity> correlator
+   logical :: print_Fv_part = .false.  ! flag to printout force-resolved <Force*velocity> correlator
    !-----------------
    ! EPICS data: EADL, EPDL, EEDL:
    character(200) :: EADL_file, EPDL_file, EEDL_file

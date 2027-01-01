@@ -35,6 +35,9 @@ use Atomic_tools, only : get_near_neighbours, total_forces, Potential_super_cell
                         get_Ekin, save_last_timestep, Potential_super_cell_forces, &
                         make_time_step_atoms, make_time_step_supercell, make_time_step_atoms_Y4, make_time_step_supercell_Y4, &
                         make_time_step_atoms_M, distance_to_given_cell, shortest_distance, find_sample_size
+
+use Atomic_thermodynamics, only : force_velocity_correlator_Fv
+
 use Electron_tools, only : set_initial_fe, update_fe, get_new_global_energy, find_band_gap, &
                      get_electronic_heat_capacity, electronic_entropy, Diff_Fermi_E, get_low_e_energy, get_total_el_energy, &
                      get_orbital_resolved_data, identify_fragment_for_orbital, get_screening_vs_Te, get_screening_parameter
@@ -5325,19 +5328,14 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
    !--------------------------------------------
    real(8), dimension(:,:), allocatable :: F, dF	! forces and derivatives
    real(8), dimension(:,:), allocatable :: Frep, Fatr, dFrep, dFatr	! forces and derivatives [eV/A], [eV/A^2]
-   real(8) :: Tconf, Tconf1, F_sum, dF_sum, acc(3), Ftest(3), dF_temp, Te, F_sum2, dF_sum2, T_NPH
-   real(8) :: F_sum_rep, F_sum_att, dF_sum_rep, dF_sum_att
-   real(8) :: alpha, beta     ! split coefficient between ions and electrons
+   real(8), dimension(:,:), allocatable :: Frep_vdW, dFrep_vdW, Frep_Coul, dFrep_Coul, Frep_wall, dFrep_wall
    integer :: Nat, i, NSC
-   real(8), pointer :: Mass
-
 
    !------------------------
    ! If user did not request it, no need in various atomic temperature definitions:
-   if (.not.numpar%print_Ta) return
+   !if (.not.numpar%print_Ta) return
+   if (.not.numpar%print_Fv_part .and. .not.numpar%print_Ta) return
    !------------------------
-
-
 
    NSC = 1  ! only one supercell
    Nat = size(Scell(1)%MDAtoms)	! number of atoms
@@ -5347,9 +5345,78 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
    dF = 0.0d0
    
    ! Forces and their derivatives:
-   call get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep, Fatr, dFrep, dFatr)	! see below
+   if (.not.numpar%print_Fv_part) then ! no need for partial forces
+      call get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep, Fatr, dFrep, dFatr) ! below
+   else ! get partial forces
+      call get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep_out=Frep, Fatr_out=Fatr, dFrep_out=dFrep, dFatr_out=dFatr, &
+            Frep_vdW_out=Frep_vdW, Frep_Coul_out=Frep_Coul, Frep_wall_out=Frep_wall) ! below
+   endif
 
    ! Configurational temperature:
+   if (numpar%print_Ta) then
+      call Save_configurational_temperatures(Scell, numpar, matter, F, dF, Frep, Fatr, dFrep, dFatr)  ! below
+   endif
+
+   ! Partial <Force*velocity> correlator:
+   if (numpar%print_Fv_part) then
+      call Force_velocity_correlator_partial(Scell, numpar, matter, F, Frep, Fatr, Frep_vdW, Frep_Coul, Frep_wall)  ! below
+   endif
+
+   deallocate(F, dF)
+end subroutine Get_configurational_temperature
+
+
+
+subroutine Force_velocity_correlator_partial(Scell, numpar, matter, F, Frep, Fatr, Frep_vdW, Frep_Coul, Frep_wall)
+   type(Super_cell), dimension(:), intent(inout) :: Scell	! supercell with all the atoms as one object
+   type(Numerics_param), intent(inout) :: numpar 	! all numerical parameters
+   type(solid), intent(in), target :: matter	! materil parameters
+   real(8), dimension(:,:), intent(in) :: F, Frep, Fatr     ! forces [eV/A]
+   real(8), dimension(:,:), intent(in) :: Frep_vdW, Frep_Coul, Frep_wall      ! forces [eV/A]: vdW, Coulomb, additional repulsive wall
+   !--------------------------------------------
+   integer :: NSC, Nat
+
+   NSC = 1 ! one supercell only
+   if (.not.allocated(Scell(NSC)%Fv_part)) then
+      allocate(Scell(NSC)%Fv_part(5))    ! different kinds of forces included
+   endif
+
+   ! 0) Test: <total force * v>:
+   Scell(NSC)%Fv = force_velocity_correlator_Fv(F, Scell(NSC), matter) ! module "Atomic_thermodynamics"
+
+   ! 1) <repulsive force * v>:
+   Scell(NSC)%Fv_part(1) = force_velocity_correlator_Fv(Frep, Scell(NSC), matter) ! module "Atomic_thermodynamics"
+
+   ! 2) <attractive force * v>:
+   Scell(NSC)%Fv_part(2) = force_velocity_correlator_Fv(Fatr, Scell(NSC), matter) ! module "Atomic_thermodynamics"
+
+   ! 3) <vdW force * v>:
+   Scell(NSC)%Fv_part(3) = force_velocity_correlator_Fv(Frep_vdW, Scell(NSC), matter) ! module "Atomic_thermodynamics"
+
+   ! 4) <Coulomb force * v>:
+   Scell(NSC)%Fv_part(4) = force_velocity_correlator_Fv(Frep_Coul, Scell(NSC), matter) ! module "Atomic_thermodynamics"
+
+   ! 5) <Rep-wall force * v>:
+   Scell(NSC)%Fv_part(5) = force_velocity_correlator_Fv(Frep_wall, Scell(NSC), matter) ! module "Atomic_thermodynamics"
+
+end subroutine Force_velocity_correlator_partial
+
+
+
+subroutine Save_configurational_temperatures(Scell, numpar, matter, F, dF, Frep, Fatr, dFrep, dFatr)
+   type(Super_cell), dimension(:), intent(inout) :: Scell	! supercell with all the atoms as one object
+   type(Numerics_param), intent(inout) :: numpar 	! all numerical parameters
+   type(solid), intent(in), target :: matter	! materil parameters
+   real(8), dimension(:,:), intent(in) :: F, dF	! forces and derivatives
+   real(8), dimension(:,:), intent(in) :: Frep, Fatr, dFrep, dFatr	! forces and derivatives [eV/A], [eV/A^2]
+   !--------------------------------------------
+   real(8) :: Tconf, Tconf1, F_sum, dF_sum, acc(3), Ftest(3), dF_temp, Te, F_sum2, dF_sum2, T_NPH
+   real(8) :: F_sum_rep, F_sum_att, dF_sum_rep, dF_sum_att
+   real(8) :: alpha, beta     ! split coefficient between ions and electrons
+   integer :: Nat, i, NSC
+   real(8), pointer :: Mass
+
+
    ! 1) Parameters to be used for evaluation of the configurational temperatures:
    !F_sum = SUM( (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) )
    dF_sum = SUM( (dF(1,:) + dF(2,:) + dF(3,:)) )
@@ -5426,6 +5493,8 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
 
    !-----------------------------------------------
    ! 3) Hyperconfigurational (second moment configurational) temperature (B=F^2*F) for Ta /= Te (alpha=1/2):
+   alpha = 0.5d0
+   beta = 1.0d0 - alpha
    F_sum2 = SUM( (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) * &
                ( (Frep(1,:) + 0.5d0*Fatr(1,:))*F(1,:) + (Frep(2,:) + 0.5d0*Fatr(2,:))*F(2,:) + (Frep(3,:) + 0.5d0*Fatr(3,:))*F(3,:) ) )
 
@@ -5516,19 +5585,24 @@ subroutine Get_configurational_temperature(Scell, numpar, matter)
 !     print*, 'Tconf', Tconf, dble(Nat)/SUM( (dF(1,:)+dF(2,:)+dF(3,:)) / (F(1,:)*F(1,:) + F(2,:)*F(2,:) + F(3,:)*F(3,:)) )*g_kb
 !     print*, '===================='
     !pause 'Tconfig'
-   
+
    ! Clean up:
-   deallocate(F, dF)
    nullify(Mass)
-end subroutine Get_configurational_temperature
+end subroutine Save_configurational_temperatures
 
 
-subroutine get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep_out, Fatr_out, dFrep_out, dFatr_out)
+
+
+subroutine get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep_out, Fatr_out, dFrep_out, dFatr_out, &
+      Frep_vdW_out, dFrep_vdW_out, Frep_Coul_out, dFrep_Coul_out, Frep_wall_out, dFrep_wall_out)
    type(Super_cell), dimension(:), intent(inout) :: Scell	! supercell with all the atoms as one object
    type(Numerics_param), intent(inout) :: numpar 	! all numerical parameters
    type(solid), intent(in) :: matter	! materil parameters
    real(8), dimension(:,:), allocatable, intent(inout):: F, dF	! forces and derivatives [eV/A], [eV/A^2]
    real(8), dimension(:,:), allocatable, intent(inout), optional :: Frep_out, Fatr_out, dFrep_out, dFatr_out	! forces and derivatives [eV/A], [eV/A^2]
+   real(8), dimension(:,:), allocatable, intent(inout), optional :: Frep_vdW_out, dFrep_vdW_out
+   real(8), dimension(:,:), allocatable, intent(inout), optional :: Frep_Coul_out, dFrep_Coul_out
+   real(8), dimension(:,:), allocatable, intent(inout), optional :: Frep_wall_out, dFrep_wall_out
    !-----------------------------------------------------------
    real(8), dimension(:,:), allocatable :: Frep, Fatr, dFrep, dFatr  ! forces and derivatives [eV/A], [eV/A^2]
    real(8), dimension(:,:,:), allocatable :: M_Vs   ! matrix of functions Vs
@@ -5693,14 +5767,63 @@ subroutine get_derivatives_and_forces_r(Scell, numpar, matter, F, dF, Frep_out, 
 
    ! van der Waals forces:
    call d_vdW_forces(Scell, 1, numpar, Frep_vdW, dFrep_vdW) ! module "Van_der_Waals"
+   if (present(Frep_vdW_out)) then   ! if requested
+      if (.not.allocated(Frep_vdW_out)) allocate(Frep_vdW_out(3,N))
+      if (allocated(Frep_vdW)) then  ! if they were calculated
+         Frep_vdW_out = Frep_vdW
+      else
+         Frep_vdW_out = 0.0d0
+      endif
+   endif
+   if (present(dFrep_vdW_out)) then   ! if requested
+      if (.not.allocated(dFrep_vdW_out)) allocate(dFrep_vdW_out(3,N))
+      if (allocated(dFrep_vdW)) then  ! if they were calculated
+         dFrep_vdW_out = dFrep_vdW
+      else
+         dFrep_vdW_out = 0.0d0
+      endif
+   endif
    !print*, 'before d_Coulomb_forces'
 
    ! Coulomb potential part for modelling Coulomb explosion of a finite system:
    call d_Coulomb_forces(Scell, 1, numpar, Frep_Coul, dFrep_Coul) ! module "Coulomb"
    !print*, 'before d_Exponential_wall_forces'
+   if (present(Frep_Coul_out)) then   ! if requested
+      if (.not.allocated(Frep_Coul_out)) allocate(Frep_Coul_out(3,N))
+      if (allocated(Frep_Coul)) then  ! if they were calculated
+         Frep_Coul_out = Frep_Coul
+      else
+         Frep_Coul_out = 0.0d0
+      endif
+   endif
+   if (present(dFrep_Coul_out)) then   ! if requested
+      if (.not.allocated(dFrep_Coul_out)) allocate(dFrep_Coul_out(3,N))
+      if (allocated(dFrep_Coul)) then  ! if they were calculated
+         dFrep_Coul_out = dFrep_Coul
+      else
+         dFrep_Coul_out = 0.0d0
+      endif
+   endif
+
 
    ! Exponential wall potential part:
    call d_Exponential_wall_forces(Scell, 1, matter, numpar, Frep_wall, dFrep_wall) ! module "Exponential_wall"
+   if (present(Frep_wall_out)) then   ! if requested
+      if (.not.allocated(Frep_wall_out)) allocate(Frep_wall_out(3,N))
+      if (allocated(Frep_wall)) then  ! if they were calculated
+         Frep_wall_out = Frep_wall
+      else
+         Frep_wall_out = 0.0d0
+      endif
+   endif
+   if (present(dFrep_wall_out)) then   ! if requested
+      if (.not.allocated(dFrep_wall_out)) allocate(dFrep_wall_out(3,N))
+      if (allocated(dFrep_wall)) then  ! if they were calculated
+         dFrep_wall_out = dFrep_wall
+      else
+         dFrep_wall_out = 0.0d0
+      endif
+   endif
 
    !print*, 'get_derivatives_and_forces_r:'
    !print*, maxval(Frep), maxval(Frep_vdW), maxval(Frep_Coul), maxval(Frep_wall)

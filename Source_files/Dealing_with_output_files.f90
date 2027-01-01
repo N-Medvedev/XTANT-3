@@ -57,7 +57,7 @@ use MPI_subroutines, only : MPI_barrier_wrapper, broadcast_variable
 implicit none
 PRIVATE
 
-character(30), parameter :: m_XTANT_version = 'XTANT-3 (version 28.12.2026)'
+character(30), parameter :: m_XTANT_version = 'XTANT-3 (version 01.01.2027)'
 character(30), parameter :: m_Error_log_file = 'OUTPUT_Error_log.txt'
 
 !-------------------
@@ -708,7 +708,7 @@ subroutine convolve_output(Scell, numpar, matter)
 
 
          !if (numpar%print_Fv) then
-         if (numpar%print_Fv .or. numpar%print_Ta) then
+         if (numpar%print_Fv .or. numpar%print_Ta .or.  numpar%print_Fv_part) then
             File_name = trim(adjustl(file_path))//trim(adjustl(m_force_velocity_correlator))
             inquire(file=trim(adjustl(File_name)),exist=file_exist)
             if (file_exist) then
@@ -1470,9 +1470,12 @@ subroutine write_atomic_properties(time, Scell, NSC, matter, numpar) ! atomic pa
 
    ! <Force*velocity> correlator:
    !if (numpar%print_Fv) then
-   if (numpar%print_Fv .or. numpar%print_Ta) then
-      ! partial temperatures along X,Y,Z:
-      write(numpar%FN_FV, '(2es25.16)') time, Scell(NSC)%Fv
+   if (numpar%print_Fv .or. numpar%print_Ta .or.  numpar%print_Fv_part) then
+      if (numpar%print_Fv_part) then
+         write(numpar%FN_FV, '(7es25.16)') time, Scell(NSC)%Fv, Scell(NSC)%Fv_part(:)
+      else
+         write(numpar%FN_FV, '(2es25.16)') time, Scell(NSC)%Fv
+      endif
    endif
 end subroutine write_atomic_properties
 
@@ -2352,7 +2355,7 @@ subroutine close_output_files(Scell, numpar)
    endif
 
    !if (numpar%print_Fv) then
-   if (numpar%print_Fv .or. numpar%print_Ta) then
+   if (numpar%print_Fv .or. numpar%print_Ta .or. numpar%print_Fv_part) then
       close(numpar%FN_Fv)
    endif
 
@@ -2687,12 +2690,17 @@ subroutine create_output_files(Scell, matter, laser, numpar)
 
 
    !if (numpar%print_Fv) then
-   if (numpar%print_Fv .or. numpar%print_Ta) then
+   if (numpar%print_Fv .or. numpar%print_Ta .or. numpar%print_Fv_part) then
       file_atomic_entropy = trim(adjustl(file_path))//trim(adjustl(m_force_velocity_correlator))
       open(NEWUNIT=FN, FILE = trim(adjustl(file_atomic_entropy)))
       numpar%FN_Fv = FN
-      call create_file_header(numpar%FN_Fv, '#Time <F*v>')
-      call create_file_header(numpar%FN_Fv, '#[fs]  [eV/fs]')
+      if (numpar%print_Fv_part) then
+         call create_file_header(numpar%FN_Fv, '#Time <F*v> <Frep*v>    <Fatt*v>    <FvdW*v>    <FCoul*v>   <Fwall*v>')
+         call create_file_header(numpar%FN_Fv, '#[fs]  [eV/fs]    [eV/fs]     [eV/fs]     [eV/fs]     [eV/fs]     [eV/fs]')
+      else
+         call create_file_header(numpar%FN_Fv, '#Time <F*v>')
+         call create_file_header(numpar%FN_Fv, '#[fs]  [eV/fs]')
+      endif
    endif
 
 
@@ -4643,7 +4651,7 @@ subroutine Print_title(print_to, Scell, matter, laser, numpar, label_ind)
    endif
 
    !if (numpar%print_Fv) then
-   if (numpar%print_Fv .or. numpar%print_Ta) then
+   if (numpar%print_Fv .or. numpar%print_Ta .or. numpar%print_Fv_part) then
       write(print_to,'(a)') ' Atomic force*velocity correlator'
       optional_output = .true.   ! there is at least some optional output
    endif

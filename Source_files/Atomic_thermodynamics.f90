@@ -38,7 +38,7 @@ use Little_subroutines, only : Find_in_array_monoton, extend_array_size
 implicit none
 PRIVATE
 
-public :: get_atomic_distribution, update_Ta_config_running_average, get_fragments_data
+public :: get_atomic_distribution, update_Ta_config_running_average, get_fragments_data, force_velocity_correlator_Fv
 
 real(8), parameter :: m_two_third = 2.0d0 / 3.0d0
 
@@ -69,7 +69,7 @@ subroutine get_atomic_distribution(numpar, Scell, NSC, matter, Emax_in, dE_in)
    ! Ta_var(11) Repulsive part of Configurational-Rugh
    !----------------------------------
    integer :: i, Nat, j, Nsiz
-   real(8) :: Emax, dE, E_shift, Ta_1_1, Ta_2_1, Ta_1_2
+   real(8) :: Emax, dE, E_shift, Ta_1_1, Ta_2_1, Ta_1_2, Fv
 
    Nat = size(Scell(NSC)%MDAtoms) ! total number of atoms
 
@@ -265,8 +265,10 @@ subroutine get_atomic_distribution(numpar, Scell, NSC, matter, Emax_in, dE_in)
 
    ! Get force-velocioty correlator:
    if (numpar%print_Fv .or. numpar%print_Ta) then
-      Scell(NSC)%Fv = force_velocity_correlator(Scell(NSC), matter)  ! below
-      !print*, 'Fv:', Scell(NSC)%Ta_var(1), Scell(NSC)%Ta_var(6), Scell(NSC)%Fv
+      Fv = force_velocity_correlator(Scell(NSC), matter)  ! below
+      !print*, 'Fv:', Scell(NSC)%Ta_var(1), Scell(NSC)%Ta_var(6), Scell(NSC)%Fv, Fv
+      !print*, 'Fv:', Scell(NSC)%Fv, Fv
+      Scell(NSC)%Fv = Fv  ! save
    endif
 
 
@@ -693,6 +695,36 @@ function force_velocity_correlator(Scell, matter) result(Fv)
    ! Clean up:
    nullify(Mass)
 end function force_velocity_correlator
+
+
+
+function force_velocity_correlator_Fv(F, Scell, matter) result(Fv)
+   real(8) :: Fv  ! [eV/fs] <F*v>
+   real(8), dimension(:,:), intent(in) :: F  ! [eV/A] force vector for each atom
+   type(Super_cell), intent(in) :: Scell ! super-cell with all the atoms inside
+   type(solid), intent(in), target :: matter ! material parameters
+   !-------------------
+   integer :: i, Nat
+   real(8) :: Fv_cur
+   real(8) :: V(3)
+   real(8), pointer :: Mass
+
+   Nat = size(Scell%MDAtoms)  ! number of atoms
+
+   Fv_cur = 0.0d0 ! [eV/A] to start with
+   do i = 1, Nat
+      Mass => matter%Atoms(Scell%MDatoms(i)%KOA)%Ma   ! atomic mass [kg]
+      ! Get the velocity:
+      V(:) = Scell%MDAtoms(i)%V(:)  ! [A/fs]
+      ! Get the correlator:
+      Fv_cur = Fv_cur + SUM(F(:,i)*V(:))
+   enddo ! i
+   ! Convert to proper units:
+   Fv = -Fv_cur / dble(Nat)   ! [eV/fs] (minus because negative forces are passed from derivative of potential, instead of -derivative)
+
+   ! Clean up:
+   nullify(Mass)
+end function force_velocity_correlator_Fv
 
 
 
